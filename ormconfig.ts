@@ -1,0 +1,25 @@
+import 'dotenv/config';
+import { DataSource } from 'typeorm';
+
+export const AppDataSource = new DataSource({
+  type: 'postgres',
+  host: process.env.DB_HOST || 'localhost',
+  port: +process.env.DB_PORT! || 5432,
+  username: process.env.DB_USERNAME || 'postgres',
+  password: process.env.DB_PASSWORD || 'postgres',
+  database: process.env.DB_NAME || 'baytul_mutun',
+  synchronize: false,
+  logging: true,
+  entities: [
+    __dirname + '/src/modules/**/entities/*.entity{.ts,.js}',
+  ],
+  migrations: [
+    __dirname + '/src/migrations/*{.ts,.js}',
+  ],
+});
+
+console.log(
+  'Loaded entities:',
+  AppDataSource.options.entities
+);
+

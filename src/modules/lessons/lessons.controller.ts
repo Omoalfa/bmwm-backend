@@ -1,0 +1,107 @@
+import { Controller, Post, Body, Patch, Param, Delete, UseGuards, UseInterceptors, UploadedFiles, Get, Request, Query } from '@nestjs/common';
+import { LessonsService } from './lessons.service';
+import { CreateLessonDto } from './dto/create-lesson.dto';
+import { UpdateLessonDto } from './dto/update-lesson.dto';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { JwtAuthGuard } from '../auth/jwt/jwt-auth.guard';
+import { IsInstructorGuard } from '../auth/guards/is-instructor.guard';
+import { CourseOwnershipGuard } from '../courses/guards/course-ownership.guard';
+import { ApiBearerAuth, ApiOperation, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import { LessonContentValidationPipe } from './pipes/lesson-content-validation.pipe';
+import { Public } from '../../common/decorators/public.decorator';
+
+@ApiTags('Instructor Lesson Management')
+@ApiBearerAuth('access-token')
+@Controller('courses/:courseId/lessons')
+@UseGuards(JwtAuthGuard)
+export class LessonsController {
+  constructor(private readonly lessonsService: LessonsService) { }
+
+  @Post()
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @UseInterceptors(FileFieldsInterceptor([
+    { name: 'videoFile', maxCount: 1 },
+    { name: 'audioFile', maxCount: 1 },
+    { name: 'documentFile', maxCount: 1 },
+  ]))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Add a new lesson with content uploads' })
+  async create(
+    @Param('courseId') courseId: string,
+    @Body() createLessonDto: CreateLessonDto,
+    @UploadedFiles(new LessonContentValidationPipe()) files: {
+      videoFile?: Express.Multer.File[],
+      audioFile?: Express.Multer.File[],
+      documentFile?: Express.Multer.File[]
+    },
+  ) {
+    return this.lessonsService.create(courseId, createLessonDto, files);
+  }
+
+  @Public()
+  @Get()
+  @ApiOperation({ summary: 'Get all lessons for a course' })
+  async findByCourse(@Param('courseId') courseId: string) {
+    return this.lessonsService.findByCourse(courseId);
+  }
+
+  @Patch(':id')
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @UseInterceptors(FileFieldsInterceptor([
+    { name: 'videoFile', maxCount: 1 },
+    { name: 'audioFile', maxCount: 1 },
+    { name: 'documentFile', maxCount: 1 },
+  ]))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Update lesson details or replace content' })
+  async update(
+    @Param('id') id: string,
+    @Body() updateLessonDto: UpdateLessonDto,
+    @UploadedFiles() files: {
+      videoFile?: Express.Multer.File[],
+      audioFile?: Express.Multer.File[],
+      documentFile?: Express.Multer.File[]
+    },
+  ) {
+    return this.lessonsService.update(id, updateLessonDto, files);
+  }
+
+  @Patch(':id/reorder')
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Rearrange lesson order' })
+  async reorder(
+    @Param('id') id: string,
+    @Body('newOrder') newOrder: number,
+  ) {
+    return this.lessonsService.reorder(id, newOrder);
+  }
+
+  @Get('course/:courseId/with-status')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get lessons for a course with completion and locked status' })
+  async findByCourseWithStatus(@Request() req, @Param('courseId') courseId: string) {
+    return await this.lessonsService.findByCourseWithStatus(req.user.id, courseId);
+  }
+
+  @Post(':id/access')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update student progress when accessing a lesson' })
+  async updateProgress(@Request() req, @Param('id') lessonId: string, @Query('courseId') courseId: string) {
+    return await this.lessonsService.updateProgress(req.user.id, courseId, lessonId);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get lesson details' })
+  findOne(@Param('id') id: string) {
+    return this.lessonsService.findOne(id);
+  }
+
+  @Delete(':id')
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Remove a lesson' })
+  async remove(@Param('id') id: string) {
+    return this.lessonsService.remove(id);
+  }
+}
