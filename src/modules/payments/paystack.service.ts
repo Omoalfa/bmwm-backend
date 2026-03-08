@@ -8,9 +8,11 @@ export class PaystackService {
   private readonly baseUrl = 'https://api.paystack.co';
 
   constructor(private readonly configService: ConfigService) {
-    this.secretKey = this.configService.get<string>('PAYSTACK_SECRET_KEY') || '';
+    this.secretKey = (this.configService.get<string>('PAYSTACK_SECRET_KEY') || '').trim().replace(/['"]/g, '');
     if (!this.secretKey) {
       this.logger.warn('PAYSTACK_SECRET_KEY is not defined in environment variables');
+    } else {
+      this.logger.log(`PAYSTACK_SECRET_KEY loaded. Length: ${this.secretKey.length}`);
     }
   }
 

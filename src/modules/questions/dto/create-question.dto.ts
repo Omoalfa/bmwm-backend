@@ -1,5 +1,5 @@
 import { IsEnum, IsString, IsArray, IsOptional, IsBoolean, IsUUID } from 'class-validator';
-import { ELanguage } from '@/modules/courses/entities/course.entity';
+import { ELanguage } from '@/common/enums/language.enum';
 
 export enum EQuestionType {
   MCQ = 'MCQ',

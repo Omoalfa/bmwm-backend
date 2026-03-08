@@ -13,6 +13,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { SeedModule } from './modules/seed/seed.module';
 import { AssessmentsModule } from './modules/assessments/assessments.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
     SeedModule,
     AssessmentsModule,
     PaymentsModule,
+    AnalyticsModule,
   ],
 })
 

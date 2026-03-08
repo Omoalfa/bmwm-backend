@@ -10,7 +10,8 @@ import { User } from '../users/entities/user.entity';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags, ApiConsumes } from '@nestjs/swagger';
 import { Public } from '../../common/decorators/public.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ELanguage, ECourseLevel } from './entities/course.entity';
+import { ELanguage } from '@/common/enums/language.enum';
+import { ECourseLevel } from './entities/course.entity';
 
 export interface CourseFilters {
   level?: ECourseLevel;

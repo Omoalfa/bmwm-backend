@@ -1,4 +1,5 @@
-import { Course, ELanguage } from '@/modules/courses/entities/course.entity';
+import { ELanguage } from '@/common/enums/language.enum';
+import { Course } from '../../courses/entities/course.entity';
 import { Lesson } from '@/modules/lessons/entities/lesson.entity';
 import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, CreateDateColumn, UpdateDateColumn } from 'typeorm';
 

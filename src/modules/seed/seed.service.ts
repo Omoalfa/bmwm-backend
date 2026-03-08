@@ -7,7 +7,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Lesson } from '../lessons/entities/lesson.entity';
 import { Question } from '../questions/entities/question.entity';
-import { Course, ELanguage } from '../courses/entities/course.entity';
+import { ELanguage } from '@/common/enums/language.enum';
+import { Course } from '../courses/entities/course.entity';
 
 @Injectable()
 export class SeedService {

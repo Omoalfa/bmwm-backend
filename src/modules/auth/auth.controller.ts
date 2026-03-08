@@ -58,8 +58,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Get('profile')
   getProfile(@Request() req) {
-    console.log(req.user);
-    return this.authService.getUserProfile(req.user.sub);
+    return this.authService.getUserProfile(req.user.id);
   }
 
   @Post('verify-email')

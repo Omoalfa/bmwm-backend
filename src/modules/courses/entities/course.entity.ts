@@ -1,14 +1,10 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, OneToMany } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
 import { Lesson } from '../../lessons/entities/lesson.entity';
-import { Question } from 'src/modules/questions/entities/question.entity';
+import { Question } from '../../questions/entities/question.entity';
 import { CourseInstructor } from './course-instructor.entity';
 
-export enum ELanguage {
-  AR = 'AR',
-  EN = 'EN',
-  YOR = 'YOR',
-}
+import { ELanguage } from '@/common/enums/language.enum';
 
 export enum EStatus {
   DRAFT = 'DRAFT',

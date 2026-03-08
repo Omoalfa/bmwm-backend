@@ -1,4 +1,4 @@
-import { Controller, Post, Body, UseGuards, Request, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { Controller, Post, Body, UseGuards, Request, BadRequestException, ConflictException, NotFoundException, Get, Query, Param } from '@nestjs/common';
 import { EnrollmentService } from './enrollment.service';
 import { JwtAuthGuard } from '../auth/jwt/jwt-auth.guard';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiProperty } from '@nestjs/swagger';
@@ -44,5 +44,37 @@ export class EnrollmentController {
 
     // 4. Enroll student
     return await this.enrollmentService.enrollStudent(req.user.id, body.courseId);
+  }
+
+  @Get('my-courses')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Get all enrolled courses for the current user' })
+  async getMyCourses(
+    @Request() req,
+    @Query('limit') limit?: number,
+    @Query('cursor') cursor?: string,
+  ) {
+    return await this.enrollmentService.getUserEnrollments(req.user.id, {
+      limit: limit ? Number(limit) : 10,
+      cursor,
+    });
+  }
+
+  @Get('check/:courseId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Check if user is enrolled in a specific course' })
+  async checkEnrollment(@Request() req, @Param('courseId') courseId: string) {
+    const enrolled = await this.enrollmentService.isStudentEnrolled(req.user.id, courseId);
+    return { enrolled };
+  }
+
+  @Get('last-accessed')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Get the last accessed course for the current user' })
+  async getLastAccessed(@Request() req) {
+    return await this.enrollmentService.getLastAccessedEnrollment(req.user.id);
   }
 }

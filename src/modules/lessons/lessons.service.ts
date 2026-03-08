@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Lesson } from './entities/lesson.entity';
@@ -166,10 +166,23 @@ export class LessonsService {
   }
 
   async updateProgress(userId: string, courseId: string, lessonId: string) {
-    return await this.dataSource.manager.update(Enrollment,
+    // 1. Check if user is enrolled
+    const enrollment = await this.dataSource.manager.findOne(Enrollment, {
+      where: { student: { id: userId }, course: { id: courseId } },
+    });
+
+    if (!enrollment) {
+      throw new ForbiddenException('You are not enrolled in this course.');
+    }
+
+    // 2. Update current lesson progress
+    await this.dataSource.manager.update(Enrollment,
       { student: { id: userId }, course: { id: courseId } },
       { currentLesson: { id: lessonId } }
     );
+
+    // 3. Return full lesson details
+    return await this.findOne(lessonId);
   }
 
   async findByCourseWithStatus(userId: string, courseId: string) {

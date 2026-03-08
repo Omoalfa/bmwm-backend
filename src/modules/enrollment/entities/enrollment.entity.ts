@@ -9,6 +9,7 @@ import {
   Unique,
   OneToOne,
   JoinColumn,
+  UpdateDateColumn,
 } from 'typeorm';
 
 @Entity('enrollments')
@@ -23,9 +24,15 @@ export class Enrollment {
   @ManyToOne(() => Course)
   course: Course;
 
+  @CreateDateColumn()
+  createdAt: Date;
+
   @OneToOne(() => Lesson, { nullable: true })
   @JoinColumn()
   currentLesson: Lesson | null;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
 
   @CreateDateColumn()
   enrolledAt: Date;

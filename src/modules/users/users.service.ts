@@ -358,9 +358,10 @@ export class UsersService {
       relations: { roles: true }
     }))!;
 
-    (user as any).roles = user.roles.map(r => r.name.toLocaleLowerCase())
-
-    return user;
+    return {
+      ...user,
+      roles: user.roles.map(r => r.name),
+    };
   }
 
   async verifyResetPasswordCredentials(token?: string, email?: string, otp?: string): Promise<User> {

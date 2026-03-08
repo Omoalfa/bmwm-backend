@@ -17,8 +17,9 @@ export class RolesGuard implements CanActivate {
     }
     const { user } = context.switchToHttp().getRequest();
 
-    // Transform user roles (array of objects) to array of strings if needed, or check existence
-    // User roles are loaded as Role entities.
-    return requiredRoles.some((role) => user.roles?.some((r) => r.name === role));
+    // Transform user roles (array of objects or strings) to check existence
+    return requiredRoles.some((role) =>
+      user.roles?.some((r) => (typeof r === 'string' ? r === role : r.name === role))
+    );
   }
 }

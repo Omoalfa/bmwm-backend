@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { IsString, IsEnum, IsInt, IsOptional, IsArray, Min, Max, IsNumber } from 'class-validator';
-import { ELanguage, ECourseLevel } from '../entities/course.entity';
+import { ELanguage } from '@/common/enums/language.enum';
+import { ECourseLevel } from '../entities/course.entity';
 
 export class CreateCourseDto {
   @ApiProperty({ description: 'The title of the course' })

@@ -21,7 +21,7 @@ export class AuthService {
   ) { }
 
   async validateUser(email: string, password: string): Promise<User> {
-    const user = await this.usersService.findByEmail(email, ["password", "id", "email"]);
+    const user = await this.usersService.findByEmail(email, ["password", "id", "email", "isEmailVerified"]);
     if (!user) throw new UnauthorizedException('Invalid credentials');
 
     const isPasswordValid = await bcrypt.compare(password, user.password);
@@ -31,7 +31,7 @@ export class AuthService {
   }
 
   async login(user: User) {
-    const payload = { sub: user.id, roles: user.roles.map(r => r.name) };
+    const payload = { sub: user.id.toString(), roles: user.roles.map(r => r.name) };
     return {
       accessToken: this.jwtService.sign(payload),
     };
@@ -68,7 +68,8 @@ export class AuthService {
       },
     });
 
-    return { message: 'User registered successfully' };
+    const { accessToken } = await this.login(user);
+    return { message: 'User registered successfully', accessToken };
   }
 
   async verifyEmail(token?: string, email?: string, otp?: string) {
@@ -77,8 +78,6 @@ export class AuthService {
 
   getUserProfile = async (id: string) => {
     const user = await this.usersService.findById(id);
-
-    console.log(user);
 
     return {
       ...user,

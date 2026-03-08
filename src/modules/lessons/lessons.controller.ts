@@ -88,7 +88,7 @@ export class LessonsController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update student progress when accessing a lesson' })
-  async updateProgress(@Request() req, @Param('id') lessonId: string, @Query('courseId') courseId: string) {
+  async updateProgress(@Request() req, @Param('id') lessonId: string, @Param('courseId') courseId: string) {
     return await this.lessonsService.updateProgress(req.user.id, courseId, lessonId);
   }
 

@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 import { Question } from './entities/question.entity';
 import { CreateQuestionDto } from './dto/create-question.dto';
 import * as ExcelJS from 'exceljs';
-import { ELanguage } from '@/modules/courses/entities/course.entity';
+import { ELanguage } from '@/common/enums/language.enum';
 
 @Injectable()
 export class QuestionsService {
