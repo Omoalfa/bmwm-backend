@@ -181,14 +181,42 @@ export class LessonsService {
       { currentLesson: { id: lessonId } }
     );
 
-    // 3. Return full lesson details
-    return await this.findOne(lessonId);
+    // 3. Return full lesson details with student status
+    const lesson = await this.findOne(lessonId);
+
+    const attempts = await this.dataSource.query(
+      `SELECT score FROM assessment_attempts 
+       WHERE "studentId" = $1 AND "lessonId" = $2 AND type = 'LESSON'`,
+      [userId, lessonId]
+    );
+
+    const isCompletedResult = await this.dataSource.query(
+      `SELECT COUNT(*) as count FROM lesson_completions 
+       WHERE "usersId" = $1 AND "lessonsId" = $2`,
+      [userId, lessonId]
+    );
+
+    const count = attempts.length;
+    const scores = attempts.map(a => Number(a.score));
+    const highestScore = scores.length > 0 ? Math.max(...scores) : 0;
+    const maxAttempts = (lesson.course as Course).lessonMaxAttempts;
+    const completed = parseInt(isCompletedResult[0].count) > 0;
+
+    return {
+      ...lesson,
+      attemptCount: count,
+      maxAttempts,
+      isCompleted: completed,
+      score: highestScore,
+      canAttempt: !completed && count < maxAttempts,
+    };
   }
 
   async findByCourseWithStatus(userId: string, courseId: string) {
     const lessons = await this.lessonRepository.find({
       where: { course: { id: courseId } },
       order: { orderIndex: 'ASC' },
+      relations: ['course'],
     });
 
     const completedLessonIds = (await this.dataSource.query(
@@ -196,18 +224,24 @@ export class LessonsService {
       [userId, courseId]
     )).map(r => r.lessonsId);
 
-    const attemptedQuizzes = (await this.dataSource.query(
-      `SELECT DISTINCT "lessonId" FROM assessment_attempts WHERE "studentId" = $1 AND "courseId" = $2 AND type = 'LESSON'`,
+    const attemptCounts = await this.dataSource.query(
+      `SELECT "lessonId", COUNT(*) as count FROM assessment_attempts 
+       WHERE "studentId" = $1 AND "courseId" = $2 AND type = 'LESSON'
+       GROUP BY "lessonId"`,
       [userId, courseId]
-    )).map(r => r.lessonId);
+    );
+
+    const attemptMap = new Map(attemptCounts.map(r => [r.lessonId, parseInt(r.count)]));
 
     return lessons.map((lesson, index) => {
       const isCompleted = completedLessonIds.includes(lesson.id);
+      const attemptCount = Number(attemptMap.get(lesson.id)) || 0;
+      const maxAttempts = lesson.course.lessonMaxAttempts;
 
       let isLocked = false;
       if (index > 0) {
         const previousLesson = lessons[index - 1];
-        const hasAttemptedPrevious = attemptedQuizzes.includes(previousLesson.id);
+        const hasAttemptedPrevious = attemptMap.has(previousLesson.id);
         if (!hasAttemptedPrevious) {
           isLocked = true;
         }
@@ -217,6 +251,9 @@ export class LessonsService {
         ...lesson,
         isCompleted,
         isLocked,
+        attemptCount,
+        maxAttempts,
+        canAttempt: !isCompleted && attemptCount < maxAttempts,
       };
     });
   }
@@ -235,5 +272,19 @@ export class LessonsService {
   async remove(id: string) {
     const lesson = await this.findOne(id);
     return await this.lessonRepository.remove(lesson);
+  }
+
+  async getLessonAttempts(userId: string, lessonId: string) {
+    const attempts = await this.dataSource.query(
+      `SELECT id as "attemptId", "createdAt" as "dateTaken", score 
+       FROM assessment_attempts 
+       WHERE "studentId" = $1 AND "lessonId" = $2 AND type = 'LESSON'
+       ORDER BY "createdAt" DESC`,
+      [userId, lessonId]
+    );
+    return attempts.map(a => ({
+      ...a,
+      score: Number(a.score)
+    }));
   }
 }

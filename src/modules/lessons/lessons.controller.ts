@@ -6,9 +6,13 @@ import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/jwt/jwt-auth.guard';
 import { IsInstructorGuard } from '../auth/guards/is-instructor.guard';
 import { CourseOwnershipGuard } from '../courses/guards/course-ownership.guard';
-import { ApiBearerAuth, ApiOperation, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiConsumes, ApiTags, ApiResponse } from '@nestjs/swagger';
 import { LessonContentValidationPipe } from './pipes/lesson-content-validation.pipe';
 import { Public } from '../../common/decorators/public.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RoleName } from '../users/entities/role.entity';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { LessonStatusResponseDto, LessonAttemptResponseDto } from './dto/lesson-status-response.dto';
 
 @ApiTags('Instructor Lesson Management')
 @ApiBearerAuth('access-token')
@@ -80,12 +84,14 @@ export class LessonsController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get lessons for a course with completion and locked status' })
+  @ApiResponse({ status: 200, type: [LessonStatusResponseDto] })
   async findByCourseWithStatus(@Request() req, @Param('courseId') courseId: string) {
     return await this.lessonsService.findByCourseWithStatus(req.user.id, courseId);
   }
 
   @Post(':id/access')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.STUDENT)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update student progress when accessing a lesson' })
   async updateProgress(@Request() req, @Param('id') lessonId: string, @Param('courseId') courseId: string) {
@@ -93,9 +99,20 @@ export class LessonsController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get lesson details' })
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Get lesson details (Instructor)' })
+  @ApiResponse({ status: 200, type: LessonStatusResponseDto })
   findOne(@Param('id') id: string) {
     return this.lessonsService.findOne(id);
+  }
+
+  @Get(':id/attempts')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.STUDENT)
+  @ApiOperation({ summary: 'Get assessment attempts for a lesson' })
+  @ApiResponse({ status: 200, type: [LessonAttemptResponseDto] })
+  getLessonAttempts(@Request() req, @Param('id') id: string) {
+    return this.lessonsService.getLessonAttempts(req.user.id, id);
   }
 
   @Delete(':id')
