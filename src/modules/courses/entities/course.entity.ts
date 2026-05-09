@@ -33,7 +33,7 @@ export class Course {
   @Column()
   title: string;
 
-  @Column({ nullable: true })
+  @Column({ type: 'text', nullable: true })
   description: string;
 
   @Column({ nullable: true })
@@ -80,6 +80,9 @@ export class Course {
 
   @Column()
   passMark: number;
+  
+  @Column({ nullable: true })
+  rejectionReason: string;
 
   @Column({ default: false })
   isPublished: boolean;

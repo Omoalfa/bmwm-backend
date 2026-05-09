@@ -11,7 +11,9 @@ export class IsInstructorGuard implements CanActivate {
       return false;
     }
 
-    const hasInstructorRole = user.roles?.some((role) => role.name === RoleName.INSTRUCTOR);
+    const hasInstructorRole = user.roles?.some((role: any) => 
+      typeof role === 'string' ? role === RoleName.INSTRUCTOR : role.name === RoleName.INSTRUCTOR
+    );
     if (!hasInstructorRole) {
       throw new ForbiddenException('User is not an instructor');
     }

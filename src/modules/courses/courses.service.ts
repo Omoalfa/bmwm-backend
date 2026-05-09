@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Course, CourseStatus } from './entities/course.entity';
+import { Course, CourseStatus, ECourseLevel } from './entities/course.entity';
 import { CourseInstructor } from './entities/course-instructor.entity';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
@@ -9,7 +9,10 @@ import { User } from '../users/entities/user.entity';
 import { PublishingAccess } from '../users/entities/instructor-profile.entity';
 import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
 import { GcsUploadService } from '../lesson-contents/services/gcs-upload.service';
+import { YoutubeUploadService } from '../lesson-contents/services/youtube-upload.service';
+import { LessonsService } from '../lessons/lessons.service';
 import { CourseFilters } from './courses.controller';
+import { Enrollment } from '../enrollment/entities/enrollment.entity';
 
 @Injectable()
 export class CoursesService {
@@ -19,7 +22,69 @@ export class CoursesService {
     @InjectRepository(CourseInstructor)
     private courseInstructorRepository: Repository<CourseInstructor>,
     private gcsUploadService: GcsUploadService,
+    private youtubeUploadService: YoutubeUploadService,
+    private lessonsService: LessonsService,
   ) { }
+
+  async importFromYoutubePlaylist(playlistUrl: string, user: User, courseId?: string) {
+    const playlistId = this.youtubeUploadService.extractPlaylistId(playlistUrl);
+    const metadata = await this.youtubeUploadService.getPlaylistMetadata(playlistId);
+    const items = await this.youtubeUploadService.getPlaylistItems(playlistId);
+
+    let course: Course;
+    let startOrderIndex = 1;
+
+    if (courseId) {
+      const existingCourse = await this.courseRepository.findOne({ 
+        where: { id: courseId },
+        relations: ['lessons']
+      });
+      if (!existingCourse) throw new NotFoundException('Course not found');
+      course = existingCourse;
+      
+      // Calculate next order index
+      const maxOrderIndex = course.lessons.reduce((max, l) => Math.max(max, l.orderIndex), 0);
+      startOrderIndex = maxOrderIndex + 1;
+    } else {
+      // Create Course
+      course = this.courseRepository.create({
+        title: metadata.title,
+        description: metadata.description,
+        status: CourseStatus.DRAFT,
+        level: ECourseLevel.BEGINNER,
+        lessonQuestionCount: 0,
+        lessonMaxAttempts: 3,
+        lessonTimeLimitMin: 0,
+        finalQuestionCount: 0,
+        finalMaxAttempts: 3,
+        finalTimeLimitMin: 0,
+        passMark: 70,
+      });
+
+      course = await this.courseRepository.save(course);
+
+      // Set instructor
+      const courseInstructor = this.courseInstructorRepository.create({
+        course,
+        instructor: user,
+        isOwner: true,
+      });
+      await this.courseInstructorRepository.save(courseInstructor);
+    }
+
+    // Create Lessons
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      await this.lessonsService.createFromYoutube(
+        course.id,
+        item.title,
+        item.videoUrl,
+        startOrderIndex + i
+      );
+    }
+
+    return course;
+  }
 
   async create(createCourseDto: CreateCourseDto, user: User, coverPhoto?: Express.Multer.File) {
     let coverPhotoUrl: string | undefined;
@@ -120,11 +185,99 @@ export class CoursesService {
   async findOne(id: string) {
     const course = await this.courseRepository.findOne({
       where: { id },
-      relations: ['courseInstructors', 'courseInstructors.instructor']
+      relations: ['courseInstructors', 'courseInstructors.instructor', 'lessons', 'lessons.contents']
     });
     if (!course) {
       throw new NotFoundException('Course not found');
     }
+    return course;
+  }
+
+  async findAllPendingReview(options: PaginationOptions) {
+    const queryBuilder = this.courseRepository.createQueryBuilder('course')
+      .leftJoinAndSelect('course.courseInstructors', 'ci')
+      .leftJoinAndSelect('ci.instructor', 'instructor')
+      .where('course.status = :status', { status: CourseStatus.PENDING_REVIEW });
+
+    return await paginate(queryBuilder, options);
+  }
+
+  async findAll(options: PaginationOptions, status?: CourseStatus) {
+    const queryBuilder = this.courseRepository.createQueryBuilder('course')
+      .leftJoinAndSelect('course.courseInstructors', 'ci')
+      .leftJoinAndSelect('ci.instructor', 'instructor');
+
+    if (status) {
+      queryBuilder.andWhere('course.status = :status', { status });
+    }
+
+    return await paginate(queryBuilder, options);
+  }
+
+  async approveCourse(id: string) {
+    const course = await this.courseRepository.findOne({ where: { id } });
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+
+    course.status = CourseStatus.PUBLISHED;
+    course.isPublished = true;
+    course.publishedAt = new Date();
+
+    return await this.courseRepository.save(course);
+  }
+
+  async rejectCourse(id: string, reason: string) {
+    const course = await this.courseRepository.findOne({ where: { id } });
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+
+    course.status = CourseStatus.REJECTED;
+    course.isPublished = false;
+    course.rejectionReason = reason;
+
+    return await this.courseRepository.save(course);
+  }
+
+  async remove(id: string) {
+    const course = await this.courseRepository.findOne({ where: { id } });
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+    // Note: This might need to handle cascading deletes for lessons, enrollments, etc.
+    // Assuming TypeORM cascade is set or we do it manually.
+    await this.courseRepository.remove(course);
+    return { success: true };
+  }
+
+  async getEnrolledStudents(courseId: string, options: PaginationOptions, search?: string) {
+    const queryBuilder = this.courseRepository.manager.getRepository(Enrollment).createQueryBuilder('enrollment')
+      .leftJoinAndSelect('enrollment.student', 'student')
+      .where('enrollment.courseId = :courseId', { courseId });
+
+    if (search) {
+      queryBuilder.andWhere('(student.firstName ILIKE :search OR student.lastName ILIKE :search OR student.email ILIKE :search)', { search: `%${search}%` });
+    }
+
+    return await paginate(queryBuilder, options);
+  }
+
+  async getCourseAttempts(courseId: string) {
+    return await this.courseInstructorRepository.manager.getRepository('AssessmentAttempt').find({
+      where: { course: { id: courseId } },
+      relations: ['student', 'lesson'],
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async getCoursePreview(id: string) {
+    const course = await this.courseRepository.findOne({
+      where: { id },
+      relations: ['lessons', 'lessons.contents', 'courseInstructors', 'courseInstructors.instructor'],
+      order: { lessons: { orderIndex: 'ASC' } }
+    });
+    if (!course) throw new NotFoundException('Course not found');
     return course;
   }
 }

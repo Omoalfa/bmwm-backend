@@ -1,7 +1,8 @@
-import { Controller, Post, Body, UseInterceptors, UploadedFile, Query, Get, Param, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Post, Body, UseInterceptors, UploadedFile, Query, Get, Param, ParseUUIDPipe, Patch, Delete } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { QuestionsService } from './questions.service';
 import { CreateQuestionDto } from './dto/create-question.dto';
+import { UpdateQuestionDto } from './dto/update-question.dto';
 import { ApiTags, ApiOperation, ApiConsumes, ApiBody, ApiQuery } from '@nestjs/swagger';
 
 @ApiTags('questions')
@@ -13,6 +14,18 @@ export class QuestionsController {
   @ApiOperation({ summary: 'Create a single question' })
   async create(@Body() createQuestionDto: CreateQuestionDto) {
     return await this.questionsService.create(createQuestionDto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update a question' })
+  async update(@Param('id', ParseUUIDPipe) id: string, @Body() updateQuestionDto: UpdateQuestionDto) {
+    return await this.questionsService.update(id, updateQuestionDto);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete a question' })
+  async remove(@Param('id', ParseUUIDPipe) id: string) {
+    return await this.questionsService.remove(id);
   }
 
   @Post('bulk-upload')
@@ -48,7 +61,18 @@ export class QuestionsController {
 
   @Get('course/:courseId')
   @ApiOperation({ summary: 'Get all questions for a course (for final exams)' })
-  async findByCourse(@Param('courseId', ParseUUIDPipe) courseId: string) {
-    return await this.questionsService.findByCourse(courseId);
+  async findByCourse(
+    @Param('courseId', ParseUUIDPipe) courseId: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: number,
+    @Query('order') order?: 'ASC' | 'DESC',
+    @Query('lessonId') lessonId?: string,
+    @Query('type') type?: string,
+  ) {
+    return await this.questionsService.findByCourse(courseId, {
+      cursor,
+      limit: limit ? Number(limit) : 10,
+      order,
+    }, { lessonId, type });
   }
 }

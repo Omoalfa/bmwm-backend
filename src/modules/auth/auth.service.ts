@@ -50,7 +50,7 @@ export class AuthService {
       fullName: userData.fullName,
       phoneNumber: userData.phoneNumber,
       gender: userData.gender,
-      dateOfBirth: userData.dateOfBirth,
+      dateOfBirth: new Date(userData.dateOfBirth),
       email: userData.email,
       password: hashedPassword,
       emailVerificationToken,

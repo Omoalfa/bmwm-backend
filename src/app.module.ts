@@ -26,7 +26,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
       password: process.env.DB_PASSWORD,
       database: process.env.DB_NAME,
       entities: [__dirname + '/**/*.entity{.ts,.js}'],
-      synchronize: false, // use migrations instead
+      synchronize: true, // Temporarily enabled for schema update
     }),
     BullModule.forRootAsync({
       imports: [ConfigModule],

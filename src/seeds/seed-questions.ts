@@ -31,19 +31,23 @@ async function seedQuestions() {
 
       for (let i = 1; i <= questionsToCreate; i++) {
         const type = i % 2 === 0 ? 'MCQ' : 'TRUE_FALSE';
+        const options = type === 'MCQ'
+          ? ['Option A', 'Option B', 'Option C', 'Option D']
+          : ['True', 'False'];
+        const correctAnswers = type === 'MCQ'
+          ? ['Option A']
+          : i % 4 === 0 ? ['False'] : ['True'];
+        const correctAnswer = correctAnswers[0];
+
         const question = questionRepo.create({
           course,
           lesson,
           text: type === 'MCQ'
-            ? `Sample MCQ Question ${i} for ${lesson.title}: What is the primary focus of this chapter?`
-            : `Sample True/False Question ${i} for ${lesson.title}: ${lesson.title} covers the foundational aspects of ${course.title}.`,
+            ? `[ANSWER: ${correctAnswer}] Sample MCQ Question ${i} for ${lesson.title}: What is the primary focus of this chapter?`
+            : `[ANSWER: ${correctAnswer}] Sample True/False Question ${i} for ${lesson.title}: ${lesson.title} covers the foundational aspects of ${course.title}.`,
           type,
-          options: type === 'MCQ'
-            ? ['Option A', 'Option B', 'Option C', 'Option D']
-            : ['True', 'False'],
-          correctAnswers: type === 'MCQ'
-            ? ['Option A']
-            : i % 4 === 0 ? ['False'] : ['True'],
+          options,
+          correctAnswers,
           allowMultiple: false,
           language: course.languages && course.languages.length > 0 ? course.languages[0] as ELanguage : ELanguage.EN,
         });
@@ -64,19 +68,23 @@ async function seedQuestions() {
 
       for (let i = 1; i <= finalQuestionsToCreate; i++) {
         const type = i % 2 === 0 ? 'MCQ' : 'TRUE_FALSE';
+        const options = type === 'MCQ'
+          ? ['Summary A', 'Summary B', 'Summary C', 'Summary D']
+          : ['True', 'False'];
+        const correctAnswers = type === 'MCQ'
+          ? ['Summary B']
+          : i % 3 === 0 ? ['False'] : ['True'];
+        const correctAnswer = correctAnswers[0];
+
         const question = questionRepo.create({
           course,
           lesson: null as any,
           text: type === 'MCQ'
-            ? `Final Exam MCQ ${i} for ${course.title}: Which of the following best summarizes the entire course?`
-            : `Final Exam True/False ${i} for ${course.title}: Students who complete this course will have a strong understanding of ${course.title}.`,
+            ? `[ANSWER: ${correctAnswer}] Final Exam MCQ ${i} for ${course.title}: Which of the following best summarizes the entire course?`
+            : `[ANSWER: ${correctAnswer}] Final Exam True/False ${i} for ${course.title}: Students who complete this course will have a strong understanding of ${course.title}.`,
           type,
-          options: type === 'MCQ'
-            ? ['Summary A', 'Summary B', 'Summary C', 'Summary D']
-            : ['True', 'False'],
-          correctAnswers: type === 'MCQ'
-            ? ['Summary B']
-            : i % 3 === 0 ? ['False'] : ['True'],
+          options,
+          correctAnswers,
           allowMultiple: false,
           language: course.languages && course.languages.length > 0 ? course.languages[0] as ELanguage : ELanguage.EN,
         });

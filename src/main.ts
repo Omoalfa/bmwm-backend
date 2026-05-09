@@ -18,6 +18,7 @@ async function bootstrap() {
     whitelist: true, // strip unknown properties
     forbidNonWhitelisted: true, // throw error if extra properties
     transform: true, // automatically transform payloads to DTO instances
+    transformOptions: { enableImplicitConversion: true },
   }));
 
   app.enableCors({

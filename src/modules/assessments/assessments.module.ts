@@ -9,9 +9,12 @@ import { Question } from '../questions/entities/question.entity';
 import { Course } from '../courses/entities/course.entity';
 import { Lesson } from '../lessons/entities/lesson.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
+import { LessonCompletion } from '../enrollment/entities/lesson-completion.entity';
+import { EnrollmentModule } from '../enrollment/enrollment.module';
 
 @Module({
   imports: [
+    EnrollmentModule,
     TypeOrmModule.forFeature([
       AssessmentAttempt,
       AssessmentQuestion,
@@ -20,6 +23,7 @@ import { Enrollment } from '../enrollment/entities/enrollment.entity';
       Course,
       Lesson,
       Enrollment,
+      LessonCompletion,
     ]),
   ],
   providers: [AssessmentsService],

@@ -77,4 +77,28 @@ export class EnrollmentController {
   async getLastAccessed(@Request() req) {
     return await this.enrollmentService.getLastAccessedEnrollment(req.user.id);
   }
+
+  @Get('course/:courseId/latest')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Get the latest enrollment for a specific course' })
+  async getLatestEnrollment(@Request() req, @Param('courseId') courseId: string) {
+    return await this.enrollmentService.getLastAccessedEnrollment(req.user.id);
+  }
+
+  @Post('reset/:courseId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Reset a course (Re-enroll)' })
+  async resetCourse(@Request() req, @Param('courseId') courseId: string) {
+    return await this.enrollmentService.resetCourse(req.user.id, courseId);
+  }
+
+  @Get(':id/report-data')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Get report data for an enrollment' })
+  async getReportData(@Param('id') id: string) {
+    return await this.enrollmentService.getReportData(id);
+  }
 }

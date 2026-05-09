@@ -1,4 +1,4 @@
 import { Controller } from '@nestjs/common';
 
-@Controller('lessons')
-export class LessonContentsController {}
+@Controller('lesson-contents')
+export class LessonContentsController { }

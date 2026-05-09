@@ -15,7 +15,7 @@ export class User {
   @Column()
   fullName: string;
 
-  @Column({ nullable: true })
+  @Column({ nullable: true, type: 'timestamp' })
   dateOfBirth: Date;
 
   @Column({ type: 'enum', enum: Gender, nullable: true })
@@ -32,6 +32,9 @@ export class User {
 
   @Column({ default: false })
   isEmailVerified: boolean;
+
+  @Column({ default: true })
+  isActive: boolean;
 
   @Column({ nullable: true, type: "text", select: true })
   emailVerificationToken: string | null;

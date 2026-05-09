@@ -26,4 +26,11 @@ export class AnalyticsController {
   async getStudentStats(@Request() req) {
     return await this.analyticsService.getStudentStats(req.user.id);
   }
+
+  @Get('admin')
+  @Roles(RoleName.ADMIN)
+  @ApiOperation({ summary: 'Get system-wide analytics (Admin only)' })
+  async getAdminStats() {
+    return await this.analyticsService.getAdminStats();
+  }
 }

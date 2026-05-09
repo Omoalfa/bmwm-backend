@@ -4,12 +4,17 @@ export interface PaginationOptions {
   limit: number;
   cursor?: string;
   order?: 'ASC' | 'DESC';
+  sortBy?: string;
 }
 
 export interface PaginatedResult<T> {
   data: T[];
-  nextCursor: string | null;
-  hasMore: boolean;
+  meta: {
+    total: number;
+    limit: number;
+    nextCursor: string | null;
+    hasMore: boolean;
+  };
 }
 
 export async function paginate<T extends ObjectLiteral>(
@@ -19,26 +24,40 @@ export async function paginate<T extends ObjectLiteral>(
   const {
     limit = 10,
     cursor,
-    order = 'DESC'
+    order = 'DESC',
+    sortBy = 'createdAt'
   } = options;
 
   const alias = queryBuilder.alias;
+  const sortByAlias = sortBy.includes('.') ? sortBy : `${alias}.${sortBy}`;
 
-  if (cursor) {
-    const decodedCursor = Buffer.from(cursor, 'base64').toString('ascii');
-    const [createdAt, id] = decodedCursor.split('|');
+  // Clone for total count
+  const total = await queryBuilder.getCount();
 
-    // Multi-column cursor: (createdAt, id) < (cursorCreatedAt, cursorId)
-    // Formula: (createdAt < cursorCreatedAt) OR (createdAt = cursorCreatedAt AND id < cursorId)
-    const subOperator = order === 'DESC' ? '<' : '>';
+  if (cursor && cursor !== 'undefined' && cursor !== 'null') {
+    try {
+      const decodedCursor = Buffer.from(cursor, 'base64').toString('ascii');
+      const [sortValueStr, id] = decodedCursor.split('|');
+      
+      let sortValue: any = sortValueStr;
+      if (sortBy.toLowerCase().includes('date') || sortBy.toLowerCase().includes('at')) {
+        sortValue = new Date(sortValueStr);
+      } else if (!isNaN(Number(sortValueStr))) {
+        sortValue = Number(sortValueStr);
+      }
 
-    queryBuilder.andWhere(
-      `(${alias}.createdAt ${subOperator} :createdAt OR (${alias}.createdAt = :createdAt AND ${alias}.id ${subOperator} :id))`,
-      { createdAt, id }
-    );
+      const subOperator = order === 'DESC' ? '<' : '>';
+
+      queryBuilder.andWhere(
+        `(${sortByAlias} ${subOperator} :sortValue OR (${sortByAlias} = :sortValue AND ${alias}.id ${subOperator} :id))`,
+        { sortValue, id }
+      );
+    } catch (e) {
+      // Invalid cursor
+    }
   }
 
-  queryBuilder.addOrderBy(`${alias}.createdAt`, order);
+  queryBuilder.addOrderBy(sortByAlias, order);
   queryBuilder.addOrderBy(`${alias}.id`, order);
   queryBuilder.take(limit + 1);
 
@@ -52,13 +71,29 @@ export async function paginate<T extends ObjectLiteral>(
   let nextCursor: string | null = null;
   if (hasMore && data.length > 0) {
     const lastItem = data[data.length - 1] as any;
-    const rawCursor = `${lastItem.createdAt.toISOString()}|${lastItem.id}`;
+    
+    // Get sort value dynamically
+    const parts = sortBy.split('.');
+    let lastSortValue = lastItem;
+    for (const part of parts) {
+      lastSortValue = lastSortValue?.[part];
+    }
+
+    const sortValueStr = lastSortValue instanceof Date 
+      ? lastSortValue.toISOString() 
+      : lastSortValue;
+
+    const rawCursor = `${sortValueStr}|${lastItem.id}`;
     nextCursor = Buffer.from(rawCursor).toString('base64');
   }
 
   return {
     data,
-    nextCursor,
-    hasMore,
+    meta: {
+      total,
+      limit,
+      nextCursor,
+      hasMore,
+    },
   };
 }

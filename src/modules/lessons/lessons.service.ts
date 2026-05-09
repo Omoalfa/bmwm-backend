@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Lesson } from './entities/lesson.entity';
@@ -10,6 +10,7 @@ import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { LessonContentsService } from '../lesson-contents/lesson-contents.service';
 import { GcsUploadService } from '../lesson-contents/services/gcs-upload.service';
 import { YoutubeUploadService } from '../lesson-contents/services/youtube-upload.service';
+import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
 
 @Injectable()
 export class LessonsService {
@@ -22,11 +23,30 @@ export class LessonsService {
     private youtubeUploadService: YoutubeUploadService,
   ) { }
 
+  async createFromYoutube(courseId: string, title: string, youtubeUrl: string, orderIndex: number) {
+    const lesson = this.lessonRepository.create({
+      title,
+      orderIndex,
+      availableContentTypes: ['VIDEO'],
+      course: { id: courseId } as Course,
+    });
+
+    const savedLesson = await this.lessonRepository.save(lesson);
+
+    await this.lessonContentsService.createContent(savedLesson, 'VIDEO', youtubeUrl);
+
+    return savedLesson;
+  }
+
   async create(courseId: string, createLessonDto: CreateLessonDto, files: {
     videoFile?: Express.Multer.File[],
     audioFile?: Express.Multer.File[],
     documentFile?: Express.Multer.File[]
   }) {
+    if (!createLessonDto.videoUrl && !files.videoFile?.[0] && !files.audioFile?.[0] && !files.documentFile?.[0]) {
+      throw new BadRequestException('At least one content (Video URL, Video file, Audio, or Document) is required');
+    }
+
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -40,12 +60,13 @@ export class LessonsService {
       const orderIndex = lastLesson ? lastLesson.orderIndex + 1 : 1;
 
       const availableTypes: string[] = [];
-      if (files.videoFile?.[0]) availableTypes.push('VIDEO');
+      if (files.videoFile?.[0] || createLessonDto.videoUrl) availableTypes.push('VIDEO');
       if (files.audioFile?.[0]) availableTypes.push('AUDIO');
       if (files.documentFile?.[0]) availableTypes.push('DOCUMENT');
 
       const lesson = this.lessonRepository.create({
         title: createLessonDto.title,
+        description: createLessonDto.description,
         orderIndex,
         availableContentTypes: availableTypes,
         course: { id: courseId } as Course,
@@ -60,6 +81,8 @@ export class LessonsService {
           `Video for lesson: ${savedLesson.title}`
         );
         await this.lessonContentsService.createContent(savedLesson, 'VIDEO', videoUrl);
+      } else if (createLessonDto.videoUrl) {
+        await this.lessonContentsService.createContent(savedLesson, 'VIDEO', createLessonDto.videoUrl);
       }
 
       if (files.audioFile?.[0]) {
@@ -94,10 +117,11 @@ export class LessonsService {
 
     try {
       if (updateLessonDto.title) lesson.title = updateLessonDto.title;
+      if (updateLessonDto.description !== undefined) lesson.description = updateLessonDto.description;
       if (updateLessonDto.orderIndex !== undefined) lesson.orderIndex = updateLessonDto.orderIndex;
 
       const availableTypes = new Set(lesson.availableContentTypes || []);
-      if (files.videoFile?.[0]) availableTypes.add('VIDEO');
+      if (files.videoFile?.[0] || updateLessonDto.videoUrl) availableTypes.add('VIDEO');
       if (files.audioFile?.[0]) availableTypes.add('AUDIO');
       if (files.documentFile?.[0]) availableTypes.add('DOCUMENT');
 
@@ -112,6 +136,8 @@ export class LessonsService {
         );
         // Find and update or create
         await this.updateOrCreateContent(savedLesson, 'VIDEO', videoUrl, queryRunner.manager);
+      } else if (updateLessonDto.videoUrl) {
+        await this.updateOrCreateContent(savedLesson, 'VIDEO', updateLessonDto.videoUrl, queryRunner.manager);
       }
 
       if (files.audioFile?.[0]) {
@@ -157,12 +183,11 @@ export class LessonsService {
     return await this.lessonRepository.save(lesson);
   }
 
-  async findByCourse(courseId: string) {
-    return await this.lessonRepository.find({
-      where: { course: { id: courseId } },
-      order: { orderIndex: 'ASC' },
-      select: ['id', 'title', 'orderIndex', 'availableContentTypes', 'createdAt'],
-    });
+  async findByCourse(courseId: string, options: PaginationOptions) {
+    const queryBuilder = this.lessonRepository.createQueryBuilder('lesson')
+      .where('lesson.courseId = :courseId', { courseId });
+
+    return await paginate(queryBuilder, { ...options, sortBy: 'orderIndex' });
   }
 
   async updateProgress(userId: string, courseId: string, lessonId: string) {

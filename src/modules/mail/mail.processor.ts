@@ -82,6 +82,27 @@ export class MailProcessor extends WorkerHost {
         console.error('Error sending instructor verified email:', error);
         throw error;
       }
+    } else if (type === 'INSTRUCTOR_WELCOME') {
+      try {
+        console.log('Preparing instructor welcome email for:', payload.email);
+        const html = this.templateService.render('instructor-welcome', {
+          name: payload.name,
+          email: payload.email,
+          password: payload.password,
+          loginUrl: `${this.config.get('APP_URL')}/login?next=/instructor`,
+        });
+
+        console.log(`Sending instructor welcome email to ${payload.email}`);
+
+        await this.mailService.send(
+          payload.email,
+          'Welcome to Baytul Mutun - Your Instructor Account',
+          html,
+        );
+      } catch (error) {
+        console.error('Error sending instructor welcome email:', error);
+        throw error;
+      }
     }
   }
 }

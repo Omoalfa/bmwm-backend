@@ -8,9 +8,11 @@ import { Question } from '../questions/entities/question.entity';
 import { Course } from '../courses/entities/course.entity';
 import { Lesson } from '../lessons/entities/lesson.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
+import { LessonCompletion } from '../enrollment/entities/lesson-completion.entity';
 import { User } from '../users/entities/user.entity';
 import { StartAssessmentDto, EAssessmentType } from './dto/start-assessment.dto';
 import { SubmitAssessmentDto } from './dto/submit-assessment.dto';
+import { EnrollmentService } from '../enrollment/enrollment.service';
 
 @Injectable()
 export class AssessmentsService {
@@ -29,6 +31,9 @@ export class AssessmentsService {
     private readonly lessonRepository: Repository<Lesson>,
     @InjectRepository(Enrollment)
     private readonly enrollmentRepository: Repository<Enrollment>,
+    @InjectRepository(LessonCompletion)
+    private readonly lessonCompletionRepository: Repository<LessonCompletion>,
+    private readonly enrollmentService: EnrollmentService,
     private readonly dataSource: DataSource,
   ) { }
 
@@ -37,10 +42,10 @@ export class AssessmentsService {
 
     // 1. Check Enrollment
     const enrollment = await this.enrollmentRepository.findOne({
-      where: { student: { id: user.id }, course: { id: courseId } },
+      where: { student: { id: user.id }, course: { id: courseId }, status: 'ACTIVE' },
     });
     if (!enrollment) {
-      throw new ForbiddenException('You are not enrolled in this course.');
+      throw new ForbiddenException('You do not have an active enrollment in this course.');
     }
 
     const course = await this.courseRepository.findOne({ where: { id: courseId } });
@@ -70,15 +75,14 @@ export class AssessmentsService {
         }
       }
     } else {
-      // Final Exam: Check if all lessons are completed
+      // Final Exam: Check if all lessons are completed in THIS enrollment attempt
       const totalLessons = await this.lessonRepository.count({ where: { course: { id: courseId } } });
-      const completedLessons = await this.dataSource.query(
-        `SELECT COUNT(*) FROM lesson_completions WHERE "usersId" = $1 AND "lessonsId" IN (SELECT id FROM lessons WHERE "courseId" = $2)`,
-        [user.id, courseId]
-      );
-
-      if (parseInt(completedLessons[0].count) < totalLessons) {
-        throw new ForbiddenException('You must complete all lessons before taking the final exam.');
+      const completedLessons = await this.lessonCompletionRepository.count({
+        where: { enrollment: { id: enrollment.id } },
+      });
+ 
+      if (completedLessons < totalLessons) {
+        throw new ForbiddenException('You must complete all lessons in this attempt before taking the final exam.');
       }
     }
 
@@ -113,6 +117,7 @@ export class AssessmentsService {
     const attempt = this.attemptRepository.create({
       student: user,
       course: course,
+      enrollment: enrollment,
       lesson: lessonId ? { id: lessonId } : undefined,
       type,
       attemptNumber: currentAttempts + 1,
@@ -150,7 +155,7 @@ export class AssessmentsService {
   async submitAttempt(user: User, attemptId: string, dto: SubmitAssessmentDto) {
     const attempt = await this.attemptRepository.findOne({
       where: { id: attemptId, student: { id: user.id } },
-      relations: ['course', 'lesson'],
+      relations: ['course', 'lesson', 'enrollment'],
     });
 
     if (!attempt) throw new NotFoundException('Attempt not found');
@@ -187,9 +192,21 @@ export class AssessmentsService {
 
     await this.attemptRepository.save(attempt);
 
+    const enrollment = attempt.enrollment;
+
     // If passed and it was a lesson, mark lesson as completed
-    if (attempt.passed && attempt.lesson) {
-      await this.markLessonAsCompleted(user.id, attempt.lesson.id);
+    if (attempt.passed && attempt.lesson && enrollment) {
+      await this.markLessonAsCompleted(enrollment, attempt.lesson.id);
+      await this.enrollmentService.recalculateProgress(user.id, attempt.course.id);
+    }
+
+    // Handle Final Exam completion
+    if (attempt.type === 'FINAL' && enrollment) {
+      enrollment.isCompleted = true;
+      enrollment.completedAt = new Date();
+      enrollment.isPassed = attempt.passed;
+      enrollment.status = 'COMPLETED';
+      await this.enrollmentRepository.save(enrollment);
     }
 
     return {
@@ -200,10 +217,23 @@ export class AssessmentsService {
     };
   }
 
-  private async markLessonAsCompleted(userId: string, lessonId: string) {
+  private async markLessonAsCompleted(enrollment: Enrollment, lessonId: string) {
+    const existing = await this.lessonCompletionRepository.findOne({
+      where: { enrollment: { id: enrollment.id }, lesson: { id: lessonId } },
+    });
+
+    if (!existing) {
+      const completion = this.lessonCompletionRepository.create({
+        enrollment,
+        lesson: { id: lessonId } as any,
+      });
+      await this.lessonCompletionRepository.save(completion);
+    }
+
+    // Also update the legacy join table for now to avoid breaking other parts of the system
     await this.dataSource.query(
       `INSERT INTO lesson_completions ("usersId", "lessonsId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-      [userId, lessonId]
+      [enrollment.student.id || (enrollment as any).studentId, lessonId]
     );
   }
 

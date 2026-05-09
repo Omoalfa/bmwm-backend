@@ -15,7 +15,7 @@ export class RegisterDto {
   password: string;
 
   @IsDateString()
-  dateOfBirth: Date;
+  dateOfBirth: string;
 
   @IsEnum(Gender)
   gender: Gender;

@@ -1,37 +1,62 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { UsersService } from '../users/users.service';
-import { RoleName } from '../users/entities/role.entity';
+import { RoleName, Role } from '../users/entities/role.entity';
 import * as bcrypt from 'bcrypt';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Lesson } from '../lessons/entities/lesson.entity';
-import { Question } from '../questions/entities/question.entity';
-import { ELanguage } from '@/common/enums/language.enum';
-import { Course } from '../courses/entities/course.entity';
 
 @Injectable()
-export class SeedService {
+export class SeedService implements OnModuleInit {
   private readonly logger = new Logger(SeedService.name);
 
   constructor(
     private readonly usersService: UsersService,
     private readonly configService: ConfigService,
-    @InjectRepository(Lesson)
-    private readonly lessonRepository: Repository<Lesson>,
-    @InjectRepository(Question)
-    private readonly questionRepository: Repository<Question>,
-    @InjectRepository(Course)
-    private readonly courseRepository: Repository<Course>,
+    @InjectRepository(Role)
+    private readonly roleRepository: Repository<Role>,
   ) { }
+
+  async onModuleInit() {
+    await this.seedRoles();
+    await this.seedAdmin();
+  }
+
+  async seedRoles() {
+    this.logger.log('Seeding roles...');
+    const roles = Object.values(RoleName);
+
+    for (const roleName of roles) {
+      const existingRole = await this.roleRepository.findOne({ where: { name: roleName } });
+      if (!existingRole) {
+        this.logger.log(`Creating role: ${roleName}`);
+        await this.roleRepository.save(this.roleRepository.create({ name: roleName }));
+      }
+    }
+    this.logger.log('Roles seeding completed.');
+  }
 
   async seedAdmin() {
     const adminEmail = this.configService.get<string>('ADMIN_EMAIL') || 'admin@bmwm.com';
     const adminPassword = this.configService.get<string>('ADMIN_PASSWORD') || 'password';
 
-    const existingAdmin = await this.usersService.findByEmail(adminEmail);
+    const existingAdmin = await this.usersService.findByEmail(adminEmail, {
+      id: true,
+      email: true,
+      password: true,
+    });
+
     if (existingAdmin) {
-      this.logger.log('Admin user already exists.');
+      const isPasswordMatch = await bcrypt.compare(adminPassword, existingAdmin.password);
+      if (!isPasswordMatch) {
+        this.logger.log('Admin password changed in environment. Updating database...');
+        const newHashedPassword = await bcrypt.hash(adminPassword, 10);
+        existingAdmin.password = newHashedPassword;
+        await this.usersService.update(existingAdmin);
+        this.logger.log('Admin password updated successfully.');
+      } else {
+        this.logger.log('Admin user already exists and password is up to date.');
+      }
       return;
     }
 
@@ -50,46 +75,5 @@ export class SeedService {
     );
 
     this.logger.log(`Admin user created with email: ${adminEmail}`);
-  }
-
-  async seedQuestions() {
-    this.logger.log('Seeding quiz questions for all lessons...');
-
-    const lessons = await this.lessonRepository.find({ relations: ['course', 'questions'] });
-
-    for (const lesson of lessons) {
-      if (lesson.questions.length > 0) {
-        this.logger.log(`Skipping lesson: ${lesson.title} - already has ${lesson.questions.length} questions.`);
-        continue;
-      }
-
-      this.logger.log(`Seeding questions for lesson: ${lesson.title}`);
-
-      const questionsCount = Math.floor(Math.random() * 6) + 10; // 10 to 15 questions
-      const questions: Question[] = [];
-
-      for (let i = 1; i <= questionsCount; i++) {
-        const question = this.questionRepository.create({
-          course: lesson.course,
-          lesson: lesson,
-          text: `Sample question ${i} for lesson ${lesson.title}`,
-          type: 'MCQ',
-          options: [
-            `Option A for question ${i}`,
-            `Option B for question ${i}`,
-            `Option C for question ${i}`,
-            `Option D for question ${i}`,
-          ],
-          correctAnswers: [`Option A for question ${i}`],
-          allowMultiple: false,
-          language: lesson.course.languages?.[0] || ELanguage.EN,
-        });
-        questions.push(question);
-      }
-
-      await this.questionRepository.save(questions);
-    }
-
-    this.logger.log('Finished seeding questions.');
   }
 }

@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Patch, Param, Get, UseGuards, Request, Query, UseInterceptors, UploadedFile } from '@nestjs/common';
+import { Controller, Post, Body, Patch, Param, Get, UseGuards, Request, Query, UseInterceptors, UploadedFile, Delete, ParseUUIDPipe } from '@nestjs/common';
 import { CoursesService } from './courses.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
@@ -11,7 +11,11 @@ import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags, ApiConsume
 import { Public } from '../../common/decorators/public.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ELanguage } from '@/common/enums/language.enum';
-import { ECourseLevel } from './entities/course.entity';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RoleName } from '../users/entities/role.entity';
+import { ECourseLevel, CourseStatus } from './entities/course.entity';
+import { ImportYoutubePlaylistDto } from './dto/import-youtube-playlist.dto';
 
 export interface CourseFilters {
   level?: ECourseLevel;
@@ -66,8 +70,22 @@ export class CoursesController {
     return this.coursesService.create(createCourseDto, user, coverPhoto);
   }
 
+  @Post('import-youtube')
+  @Roles(RoleName.INSTRUCTOR)
+  @ApiOperation({ summary: 'Import a YouTube playlist as a course' })
+  async importYoutube(
+    @Body() importDto: ImportYoutubePlaylistDto,
+    @GetUser() user: User
+  ) {
+    return this.coursesService.importFromYoutubePlaylist(
+      importDto.playlistUrl, 
+      user, 
+      importDto.courseId
+    );
+  }
+
   @Get('my-courses')
-  @UseGuards(IsInstructorGuard)
+  @Roles(RoleName.INSTRUCTOR)
   @ApiOperation({ summary: 'Get all courses belonging to the instructor' })
   @ApiQuery({ name: "limit", required: false, type: "number", default: 10 })
   @ApiQuery({ name: "cursor", required: false, type: "string" })
@@ -88,7 +106,8 @@ export class CoursesController {
   }
 
   @Patch(':id')
-  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @Roles(RoleName.INSTRUCTOR)
+  @UseGuards(CourseOwnershipGuard)
   @UseInterceptors(FileInterceptor('coverPhoto'))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Update course details' })
@@ -101,16 +120,91 @@ export class CoursesController {
   }
 
   @Post(':id/publish')
-  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @Roles(RoleName.INSTRUCTOR)
+  @UseGuards(CourseOwnershipGuard)
   @ApiOperation({ summary: 'Request review or publish course' })
   async publish(@Param('id') id: string, @GetUser() user: User) {
     return this.coursesService.requestPublish(id, user);
   }
 
-  @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Get course details' })
-  async findOne(@Param('id') id: string) {
+  async findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.coursesService.findOne(id);
+  }
+
+  @Delete(':id')
+  @Roles(RoleName.INSTRUCTOR)
+  @UseGuards(CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Delete a course (Draft only recommended)' })
+  async remove(@Param('id') id: string) {
+    return this.coursesService.remove(id);
+  }
+
+  @Get(':id/students')
+  @Roles(RoleName.INSTRUCTOR)
+  @UseGuards(CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Get students enrolled in this course' })
+  async getStudents(
+    @Param('id') id: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: number,
+    @Query('order') order?: 'ASC' | 'DESC',
+    @Query('search') search?: string,
+  ) {
+    return this.coursesService.getEnrolledStudents(id, {
+      cursor,
+      limit: limit ? Number(limit) : 10,
+      order,
+    }, search);
+  }
+
+  @Get(':id/attempts')
+  @Roles(RoleName.INSTRUCTOR)
+  @UseGuards(CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Get all assessment attempts for this course' })
+  async getAttempts(@Param('id') id: string) {
+    return this.coursesService.getCourseAttempts(id);
+  }
+
+  // Admin Endpoints
+  @Get('admin/pending')
+  @Roles(RoleName.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'List courses pending review' })
+  async findPending(@Query('limit') limit?: number, @Query('cursor') cursor?: string) {
+    return this.coursesService.findAllPendingReview({ limit: limit ? +limit : 10, cursor });
+  }
+
+  @Get('admin/all')
+  @Roles(RoleName.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'List all courses with status filtering' })
+  async findAll(@Query('limit') limit?: number, @Query('cursor') cursor?: string, @Query('status') status?: CourseStatus) {
+    return this.coursesService.findAll({ limit: limit ? +limit : 10, cursor }, status);
+  }
+
+  @Post('admin/:id/approve')
+  @Roles(RoleName.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Approve a course for publication' })
+  async approve(@Param('id') id: string) {
+    return this.coursesService.approveCourse(id);
+  }
+
+  @Post('admin/:id/reject')
+  @Roles(RoleName.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Reject a course publication request' })
+  async reject(@Param('id') id: string, @Body('reason') reason: string) {
+    return this.coursesService.rejectCourse(id, reason);
+  }
+
+  @Get('admin/:id/preview')
+  @Roles(RoleName.ADMIN)
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: 'Preview full course content (Admin)' })
+  async getPreview(@Param('id') id: string) {
+    return this.coursesService.getCoursePreview(id);
   }
 }

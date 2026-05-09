@@ -15,6 +15,9 @@ export class Lesson {
   @Column()
   title: string;
 
+  @Column({ type: 'text', nullable: true })
+  description: string;
+
   @Column()
   orderIndex: number;
 

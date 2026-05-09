@@ -49,4 +49,57 @@ export class YoutubeUploadService {
 
     return `https://www.youtube.com/watch?v=${response.data.id}`;
   }
+
+  async getPlaylistMetadata(playlistId: string) {
+    const response = await this.youtube.playlists.list({
+      part: ['snippet'],
+      id: [playlistId],
+    });
+
+    if (!response.data.items || response.data.items.length === 0) {
+      throw new Error('Playlist not found');
+    }
+
+    return response.data.items[0].snippet;
+  }
+
+  async getPlaylistItems(playlistId: string) {
+    let allItems: any[] = [];
+    let nextPageToken: string | undefined = undefined;
+
+    do {
+      const response = await this.youtube.playlistItems.list({
+        part: ['snippet', 'contentDetails'],
+        playlistId: playlistId,
+        maxResults: 50,
+        pageToken: nextPageToken,
+      });
+
+      if (response.data.items) {
+        allItems = [...allItems, ...response.data.items];
+      }
+      nextPageToken = response.data.nextPageToken || undefined;
+    } while (nextPageToken);
+
+    return allItems.map(item => ({
+      title: item.snippet.title,
+      description: item.snippet.description,
+      videoId: item.contentDetails.videoId,
+      videoUrl: `https://www.youtube.com/watch?v=${item.contentDetails.videoId}`,
+      thumbnail: item.snippet.thumbnails?.high?.url || item.snippet.thumbnails?.default?.url,
+    }));
+  }
+
+  extractPlaylistId(url: string): string {
+    const regex = /[&?]list=([^&]+)/;
+    const match = url.match(regex);
+    if (match && match[1]) {
+      return match[1];
+    }
+    // Handle cases where the ID is directly provided or in other formats if needed
+    if (url.startsWith('PL') && !url.includes(' ')) {
+      return url;
+    }
+    throw new Error('Invalid YouTube playlist URL');
+  }
 }

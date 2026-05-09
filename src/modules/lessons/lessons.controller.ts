@@ -45,8 +45,17 @@ export class LessonsController {
   @Public()
   @Get()
   @ApiOperation({ summary: 'Get all lessons for a course' })
-  async findByCourse(@Param('courseId') courseId: string) {
-    return this.lessonsService.findByCourse(courseId);
+  async findByCourse(
+    @Param('courseId') courseId: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: number,
+    @Query('order') order?: 'ASC' | 'DESC',
+  ) {
+    return this.lessonsService.findByCourse(courseId, { 
+      cursor, 
+      limit: limit ? Number(limit) : 10, 
+      order 
+    });
   }
 
   @Patch(':id')

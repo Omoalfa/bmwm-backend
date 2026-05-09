@@ -8,10 +8,12 @@ import { InstructorProfile, InstructorStatus, PublishingAccess } from './entitie
 import { CreateInstructorProfileDto } from './dto/create-instructor-profile.dto';
 import { FilterStudentDto, FilterInstructorDto, BaseUserFilterDto } from './dto/user-filter.dto';
 import { VerifyInstructorDto } from './dto/verify-instructor.dto';
+import { CreateUserDto } from './dto/create-user.dto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { MAIL_QUEUE } from '../mail/mail.queue';
 import { Queue } from 'bullmq';
 import * as crypto from 'crypto';
+import * as bcrypt from 'bcrypt';
 
 function generateOtp(length: number): string {
   const min = Math.pow(10, length - 1);
@@ -71,6 +73,7 @@ export class UsersService {
   }
 
   private applyCursor(query: SelectQueryBuilder<User>, cursor: string, sortBy: string, sortOrder: 'ASC' | 'DESC') {
+    if (!cursor || cursor === 'undefined' || cursor === 'null') return;
     const { v, id } = this.decodeCursor(cursor);
 
     let parsedV = v;
@@ -106,6 +109,72 @@ export class UsersService {
     user.roles = [role];
 
     return this.usersRepository.save(user);
+  }
+
+  async createAdmin(dto: CreateUserDto): Promise<User> {
+    const existingUser = await this.findByEmail(dto.email);
+    if (existingUser) {
+      throw new BadRequestException('User with this email already exists');
+    }
+
+    if (!dto.password) {
+      throw new BadRequestException('Password is required for admin accounts');
+    }
+
+    const hashedPassword = await bcrypt.hash(dto.password, 10);
+
+    return this.create(
+      {
+        fullName: dto.fullName,
+        email: dto.email,
+        password: hashedPassword,
+        isEmailVerified: true,
+      },
+      RoleName.ADMIN,
+    );
+  }
+
+  async createInstructor(dto: CreateUserDto): Promise<User> {
+    const existingUser = await this.findByEmail(dto.email);
+    if (existingUser) {
+      throw new BadRequestException('User with this email already exists');
+    }
+
+    const rawPassword = dto.password || crypto.randomBytes(8).toString('hex');
+    const hashedPassword = await bcrypt.hash(rawPassword, 10);
+
+    const user = await this.create(
+      {
+        fullName: dto.fullName,
+        email: dto.email,
+        password: hashedPassword,
+        isEmailVerified: true,
+      },
+      RoleName.INSTRUCTOR,
+    );
+
+    // Automatically create approved instructor profile
+    const profile = this.instructorProfileRepository.create({
+      status: InstructorStatus.APPROVED,
+      publishingAccess: (dto.publishingAccess as PublishingAccess) || PublishingAccess.REVIEW_REQUIRED,
+      bio: dto.bio,
+      qualifications: dto.qualifications,
+      experience: dto.experience,
+    });
+    user.instructorProfile = profile;
+    await this.usersRepository.save(user);
+
+    // Send welcome email
+    await this.mailQueue.add('send-instructor-welcome-email', {
+      type: 'INSTRUCTOR_WELCOME',
+      payload: {
+        email: user.email,
+        name: user.fullName,
+        password: rawPassword,
+      },
+    });
+
+    return user;
   }
 
   async createInstructorProfile(userId: string, dto: CreateInstructorProfileDto): Promise<InstructorProfile> {
@@ -217,6 +286,37 @@ export class UsersService {
     return { data, nextCursor };
   }
 
+  async findAllAdmins(filters: BaseUserFilterDto) {
+    const query = this.usersRepository.createQueryBuilder('user')
+      .leftJoinAndSelect('user.roles', 'role')
+      .where('role.name = :role', { role: RoleName.ADMIN });
+
+    this.applyBaseFilters(query, filters);
+
+    const sortBy = filters.sortBy || 'createdAt';
+    const sortOrder = filters.sortOrder || 'DESC';
+
+    if (filters.cursor) {
+      this.applyCursor(query, filters.cursor, sortBy, sortOrder);
+    }
+
+    query.orderBy(`user.${sortBy}`, sortOrder)
+      .addOrderBy('user.id', 'ASC')
+      .take(filters.limit + 1);
+
+    const users = await query.getMany();
+    const hasNextPage = users.length > filters.limit;
+    const data = hasNextPage ? users.slice(0, filters.limit) : users;
+
+    let nextCursor = '';
+    if (hasNextPage) {
+      const lastUser = data[data.length - 1];
+      nextCursor = this.encodeCursor(lastUser[sortBy], lastUser.id);
+    }
+
+    return { data, nextCursor };
+  }
+
   async verifyInstructor(userId: string, dto: VerifyInstructorDto) {
     const user = await this.usersRepository.findOne({
       where: { id: userId },
@@ -302,11 +402,11 @@ export class UsersService {
         throw new BadRequestException('Invalid OTP');
       }
 
-      user.isEmailVerified = true;
-      user.emailVerificationToken = null;
-      user.emailVerificationTokenExpiresAt = null;
-
-      await this.usersRepository.save(user);
+      await this.usersRepository.update({ email }, {
+        isEmailVerified: true,
+        emailVerificationToken: null,
+        emailVerificationTokenExpiresAt: null,
+      });
 
       return {
         message: 'Email verified successfully via OTP',
@@ -355,7 +455,7 @@ export class UsersService {
   async getUserProfile(id: string): Promise<any> {
     const user = (await this.usersRepository.findOne({
       where: { id },
-      relations: { roles: true }
+      relations: { roles: true, instructorProfile: true }
     }))!;
 
     return {
@@ -403,5 +503,19 @@ export class UsersService {
     } else {
       throw new BadRequestException('Either token or email and otp must be provided');
     }
+  }
+
+  async toggleUserActiveStatus(id: string) {
+    const user = await this.usersRepository.findOne({ where: { id } });
+    if (!user) throw new NotFoundException('User not found');
+
+    user.isActive = !user.isActive;
+    return await this.usersRepository.save(user);
+  }
+
+  async removeUser(id: string) {
+    const result = await this.usersRepository.delete(id);
+    if (result.affected === 0) throw new NotFoundException('User not found');
+    return { success: true };
   }
 }

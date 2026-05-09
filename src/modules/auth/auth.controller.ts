@@ -4,6 +4,7 @@ import { JwtAuthGuard } from './jwt/jwt-auth.guard';
 import { UniqueEmailPipe } from './pipes/unique-email.pipe';
 import { RegisterDto } from './dto/register.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/reset-password.dto';
+import { ResendVerificationDto } from './dto/resend-verification.dto';
 import { LocalAuthGuard } from './local/local-auth.guard';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { GetUser } from './decorators/get-user.decorator';
@@ -59,6 +60,13 @@ export class AuthController {
   @Get('profile')
   getProfile(@Request() req) {
     return this.authService.getUserProfile(req.user.id);
+  }
+
+  @Post('resend-verification')
+  @ApiOperation({ summary: 'Resend verification email' })
+  @ApiResponse({ status: 200, description: 'Verification email resent successfully' })
+  async resendVerification(@Body() body: ResendVerificationDto) {
+    return await this.authService.resendVerificationEmail(body);
   }
 
   @Post('verify-email')

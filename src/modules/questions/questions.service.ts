@@ -5,6 +5,7 @@ import { Question } from './entities/question.entity';
 import { CreateQuestionDto } from './dto/create-question.dto';
 import * as ExcelJS from 'exceljs';
 import { ELanguage } from '@/common/enums/language.enum';
+import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
 
 @Injectable()
 export class QuestionsService {
@@ -88,20 +89,57 @@ export class QuestionsService {
     });
   }
 
-  async findByCourse(courseId: string) {
-    // Returns all questions for the course (including lesson-specific ones)
-    // for final exam selection
-    return await this.questionRepository.find({
-      where: { course: { id: courseId } },
-    });
+  async findByCourse(courseId: string, options: PaginationOptions, filters?: { lessonId?: string, type?: string }) {
+    const queryBuilder = this.questionRepository.createQueryBuilder('question')
+      .where('question.courseId = :courseId', { courseId });
+
+    if (filters?.lessonId) {
+      if (filters.lessonId === 'none') {
+        queryBuilder.andWhere('question.lessonId IS NULL');
+      } else {
+        queryBuilder.andWhere('question.lessonId = :lessonId', { lessonId: filters.lessonId });
+      }
+    }
+    if (filters?.type) {
+      queryBuilder.andWhere('question.type = :type', { type: filters.type });
+    }
+
+    return await paginate(queryBuilder, options);
   }
 
   async findFinalExamQuestions(courseId: string) {
-    // If we only want questions NOT attached to a lesson for final exam?
-    // No, user said: "even questions with lessonId can be pull for final exam"
-    // and "questions that are not attached to any lesson automatically becomes questions that can only be used in the final exams"
     return await this.questionRepository.find({
       where: { course: { id: courseId } }
     });
+  }
+
+  async update(id: string, updateQuestionDto: Partial<CreateQuestionDto>) {
+    const question = await this.questionRepository.findOne({ where: { id } });
+    if (!question) {
+      throw new BadRequestException('Question not found');
+    }
+
+    if (updateQuestionDto.courseId) {
+      question.course = { id: updateQuestionDto.courseId } as any;
+    }
+    if (updateQuestionDto.lessonId !== undefined) {
+      question.lesson = updateQuestionDto.lessonId ? ({ id: updateQuestionDto.lessonId } as any) : null;
+    }
+
+    Object.assign(question, {
+      ...updateQuestionDto,
+      courseId: undefined,
+      lessonId: undefined,
+    });
+
+    return await this.questionRepository.save(question);
+  }
+
+  async remove(id: string) {
+    const result = await this.questionRepository.delete(id);
+    if (result.affected === 0) {
+      throw new BadRequestException('Question not found');
+    }
+    return { success: true };
   }
 }

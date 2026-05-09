@@ -3,9 +3,8 @@ import { PipeTransform, Injectable, BadRequestException } from '@nestjs/common';
 @Injectable()
 export class LessonContentValidationPipe implements PipeTransform {
   transform(files: any) {
-    if (!files || (!files.videoFile && !files.audioFile && !files.documentFile)) {
-      throw new BadRequestException('At least one content file (video, audio, or document) is required');
-    }
-    return files;
+    // We allow files to be empty now because the user might provide a videoUrl instead.
+    // Validation is handled in the LessonsService.create method.
+    return files || {};
   }
 }

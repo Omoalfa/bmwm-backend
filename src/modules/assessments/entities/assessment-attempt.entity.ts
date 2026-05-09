@@ -7,7 +7,9 @@ import {
   Column,
   ManyToOne,
   CreateDateColumn,
+  JoinColumn,
 } from 'typeorm';
+import { Enrollment } from '@/modules/enrollment/entities/enrollment.entity';
 
 @Entity('assessment_attempts')
 export class AssessmentAttempt {
@@ -22,6 +24,10 @@ export class AssessmentAttempt {
 
   @ManyToOne(() => Lesson, { nullable: true })
   lesson: Lesson | null; // null means final exam
+
+  @ManyToOne(() => Enrollment, { nullable: true })
+  @JoinColumn()
+  enrollment: Enrollment;
 
   @Column({ type: 'enum', enum: ['LESSON','FINAL'] })
   type: 'LESSON' | 'FINAL';

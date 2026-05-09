@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
-import { Course } from '../courses/entities/course.entity';
+import { Course, CourseStatus } from '../courses/entities/course.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
 import { AssessmentAttempt } from '../assessments/entities/assessment-attempt.entity';
 import { CourseInstructor } from '../courses/entities/course-instructor.entity';
@@ -98,6 +98,44 @@ export class AnalyticsService {
       coursesCompleted,
       lessonsCompleted,
       certificatesEarned: coursesCompleted, // Placeholder as requested
+    };
+  }
+
+  async getAdminStats() {
+    const totalStudents = await this.enrollmentRepository
+      .createQueryBuilder('enrollment')
+      .select('COUNT(DISTINCT enrollment.studentId)', 'count')
+      .getRawOne();
+
+    const totalInstructors = await this.instructorRepository.count({
+      where: { isOwner: true }
+    });
+
+    const activeCourses = await this.courseRepository.count({
+      where: { isPublished: true }
+    });
+
+    const totalRevenue = await this.enrollmentRepository
+      .createQueryBuilder('enrollment')
+      .innerJoin('enrollment.course', 'course')
+      .select('SUM(course.price)', 'total')
+      .getRawOne();
+
+    const pendingApprovals = await this.dataSource.getRepository('InstructorProfile').count({
+      where: { status: 'PENDING' }
+    });
+
+    const pendingCourses = await this.courseRepository.count({
+      where: { status: CourseStatus.PENDING_REVIEW }
+    });
+
+    return {
+      totalStudents: parseInt(totalStudents.count) || 0,
+      totalInstructors,
+      activeCourses,
+      totalRevenue: parseInt(totalRevenue.total) || 0,
+      pendingApprovals,
+      pendingCourses,
     };
   }
 }
