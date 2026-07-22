@@ -1,16 +1,9 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, OneToMany } from 'typeorm';
-import { User } from '../../users/entities/user.entity';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, OneToMany } from 'typeorm';
 import { Lesson } from '../../lessons/entities/lesson.entity';
 import { Question } from '../../questions/entities/question.entity';
 import { CourseInstructor } from './course-instructor.entity';
 
 import { ELanguage } from '@/common/enums/language.enum';
-
-export enum EStatus {
-  DRAFT = 'DRAFT',
-  IN_REVIEW = 'IN_REVIEW',
-  PUBLISHED = 'PUBLISHED',
-}
 
 export enum CourseStatus {
   DRAFT = 'DRAFT',
@@ -72,6 +65,12 @@ export class Course {
   @Column()
   finalQuestionCount: number;
 
+  @Column({ default: false })
+  isOngoing: boolean;
+
+  @Column({ default: false })
+  isPublished: boolean;
+
   @Column()
   finalMaxAttempts: number;
 
@@ -80,12 +79,9 @@ export class Course {
 
   @Column()
   passMark: number;
-  
+
   @Column({ nullable: true })
   rejectionReason: string;
-
-  @Column({ default: false })
-  isPublished: boolean;
 
   @CreateDateColumn()
   createdAt: Date;

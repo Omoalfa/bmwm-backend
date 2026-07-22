@@ -75,7 +75,12 @@ export class AssessmentsService {
         }
       }
     } else {
-      // Final Exam: Check if all lessons are completed in THIS enrollment attempt
+      // Final Exam: Check if course is ongoing
+      if (course.isOngoing) {
+        throw new ForbiddenException('The final exam is not yet available for this ongoing course. More lessons are being added!');
+      }
+
+      // Check if all lessons are completed in THIS enrollment attempt
       const totalLessons = await this.lessonRepository.count({ where: { course: { id: courseId } } });
       const completedLessons = await this.lessonCompletionRepository.count({
         where: { enrollment: { id: enrollment.id } },

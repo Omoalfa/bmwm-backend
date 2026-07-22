@@ -19,8 +19,6 @@ export class MailProcessor extends WorkerHost {
     const { type, payload } = job.data;
     console.log(`Processing job ${job.id} of type ${type}`);
 
-    console.log('Type valid: ', type === 'VERIFY_EMAIL');
-
     if (type == 'VERIFY_EMAIL') {
       try {
         console.log('Preparing verification email for:', payload.email);

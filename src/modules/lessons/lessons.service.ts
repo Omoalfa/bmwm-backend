@@ -1,14 +1,14 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
-import { Lesson } from './entities/lesson.entity';
+import { Repository, DataSource, In } from 'typeorm';
+import { Lesson, LessonStatus } from './entities/lesson.entity';
 import { LessonContent } from '../lesson-contents/entities/lesson-content.entity';
-import { Course } from '../courses/entities/course.entity';
+import { Course, CourseStatus } from '../courses/entities/course.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
 import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { LessonContentsService } from '../lesson-contents/lesson-contents.service';
-import { GcsUploadService } from '../lesson-contents/services/gcs-upload.service';
+import { UploadService } from '../lesson-contents/services/upload.service';
 import { YoutubeUploadService } from '../lesson-contents/services/youtube-upload.service';
 import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
 
@@ -19,13 +19,14 @@ export class LessonsService {
     private lessonRepository: Repository<Lesson>,
     private dataSource: DataSource,
     private lessonContentsService: LessonContentsService,
-    private gcsUploadService: GcsUploadService,
+    private uploadService: UploadService,
     private youtubeUploadService: YoutubeUploadService,
   ) { }
 
-  async createFromYoutube(courseId: string, title: string, youtubeUrl: string, orderIndex: number) {
+  async createFromYoutube(courseId: string, title: string, youtubeUrl: string, orderIndex: number, description?: string) {
     const lesson = this.lessonRepository.create({
       title,
+      description,
       orderIndex,
       availableContentTypes: ['VIDEO'],
       course: { id: courseId } as Course,
@@ -36,6 +37,25 @@ export class LessonsService {
     await this.lessonContentsService.createContent(savedLesson, 'VIDEO', youtubeUrl);
 
     return savedLesson;
+  }
+
+  async publishLesson(id: string) {
+    const lesson = await this.lessonRepository.findOne({
+      where: { id },
+      relations: ['course', 'questions'],
+    });
+
+    if (!lesson) throw new NotFoundException('Lesson not found');
+
+    const requiredQuestions = lesson.course.lessonQuestionCount * 2;
+    if (lesson.questions.length < requiredQuestions) {
+      throw new BadRequestException(
+        `This lesson requires at least ${requiredQuestions} questions to be published. Current: ${lesson.questions.length}`,
+      );
+    }
+
+    lesson.status = LessonStatus.PUBLISHED;
+    return await this.lessonRepository.save(lesson);
   }
 
   async create(courseId: string, createLessonDto: CreateLessonDto, files: {
@@ -86,12 +106,12 @@ export class LessonsService {
       }
 
       if (files.audioFile?.[0]) {
-        const audioUrl = await this.gcsUploadService.uploadFile(files.audioFile[0], `lessons/${savedLesson.id}/audio`);
+        const audioUrl = await this.uploadService.uploadFile(files.audioFile[0], `lessons/${savedLesson.id}/audio`);
         await this.lessonContentsService.createContent(savedLesson, 'AUDIO', audioUrl);
       }
 
       if (files.documentFile?.[0]) {
-        const docUrl = await this.gcsUploadService.uploadFile(files.documentFile[0], `lessons/${savedLesson.id}/docs`);
+        const docUrl = await this.uploadService.uploadFile(files.documentFile[0], `lessons/${savedLesson.id}/docs`);
         await this.lessonContentsService.createContent(savedLesson, 'DOCUMENT', docUrl);
       }
 
@@ -141,12 +161,12 @@ export class LessonsService {
       }
 
       if (files.audioFile?.[0]) {
-        const audioUrl = await this.gcsUploadService.uploadFile(files.audioFile[0], `lessons/${savedLesson.id}/audio`);
+        const audioUrl = await this.uploadService.uploadFile(files.audioFile[0], `lessons/${savedLesson.id}/audio`);
         await this.updateOrCreateContent(savedLesson, 'AUDIO', audioUrl, queryRunner.manager);
       }
 
       if (files.documentFile?.[0]) {
-        const docUrl = await this.gcsUploadService.uploadFile(files.documentFile[0], `lessons/${savedLesson.id}/docs`);
+        const docUrl = await this.uploadService.uploadFile(files.documentFile[0], `lessons/${savedLesson.id}/docs`);
         await this.updateOrCreateContent(savedLesson, 'DOCUMENT', docUrl, queryRunner.manager);
       }
 
@@ -183,11 +203,81 @@ export class LessonsService {
     return await this.lessonRepository.save(lesson);
   }
 
-  async findByCourse(courseId: string, options: PaginationOptions) {
+  async countQuestionsForLesson(lessonId: string): Promise<number> {
+    const countResult = await this.dataSource.query(
+      `SELECT COUNT(*) as count FROM questions WHERE "lessonId" = $1`,
+      [lessonId]
+    );
+    
+    return parseInt(countResult[0].count);
+  }
+
+  async findByCourse(courseId: string, options: PaginationOptions, includeDrafts = false) {
+    console.log("::: Course Id: ", courseId, " ::: Options: ", options, " ::: Include Drafts: ", includeDrafts);
     const queryBuilder = this.lessonRepository.createQueryBuilder('lesson')
       .where('lesson.courseId = :courseId', { courseId });
 
-    return await paginate(queryBuilder, { ...options, sortBy: 'orderIndex' });
+    if (!includeDrafts) {
+      queryBuilder.andWhere('lesson.status = :status', { status: LessonStatus.PUBLISHED });
+    }
+
+    return await paginate(queryBuilder, { ...options, sortBy: 'orderIndex', order: 'ASC' });
+  }
+
+  async bulkPublish(courseId: string, lessonIds: string[]) {
+    const lessons = await this.lessonRepository.find({
+      where: { id: In(lessonIds), course: { id: courseId } },
+      relations: ['course', 'questions'],
+    });
+
+    const results = {
+      published: [] as string[],
+      failed: [] as string[],
+    };
+
+    for (const lesson of lessons) {
+      const requiredQuestions = lesson.course.lessonQuestionCount * 2;
+      if (lesson.questions.length >= requiredQuestions) {
+        lesson.status = LessonStatus.PUBLISHED;
+        await this.lessonRepository.save(lesson);
+        results.published.push(lesson.title);
+      } else {
+        results.failed.push(`${lesson.title} (needs ${requiredQuestions - lesson.questions.length} more questions)`);
+      }
+    }
+
+    return results;
+  }
+
+  async bulkRemove(courseId: string, lessonIds: string[]) {
+    const lessons = await this.lessonRepository.find({
+      where: { id: In(lessonIds), course: { id: courseId } },
+    });
+
+    const course = await this.dataSource.manager.findOne(Course, { where: { id: courseId } });
+    if (!course) throw new NotFoundException('Course not found');
+
+    await this.dataSource.transaction(async manager => {
+      const lessonRepo = manager.getRepository(Lesson);
+      const lessonContentRepo = manager.getRepository(LessonContent);
+
+      if (course.status === CourseStatus.DRAFT) {
+        await lessonContentRepo.delete({ lesson: { id: In(lessonIds) } });
+        await lessonRepo.delete({ id: In(lessonIds) });
+
+      } else {
+        await lessonContentRepo.softDelete({ lesson: { id: In(lessonIds) } });
+        await lessonRepo.softDelete({ id: In(lessonIds) });
+      }
+    });
+
+    // const isPublishedCourse = lessons.some(l => l.course.status !== CourseStatus.DRAFT);
+
+    // if (isPublishedCourse) {
+    //   return await this.lessonRepository.softRemove(lessons);
+    // } else {
+    //   return await this.lessonRepository.remove(lessons);
+    // }
   }
 
   async updateProgress(userId: string, courseId: string, lessonId: string) {
@@ -239,9 +329,13 @@ export class LessonsService {
 
   async findByCourseWithStatus(userId: string, courseId: string) {
     const lessons = await this.lessonRepository.find({
-      where: { course: { id: courseId } },
+      where: [
+        { course: { id: courseId }, status: LessonStatus.PUBLISHED },
+        { course: { id: courseId }, completedBy: { id: userId } }
+      ],
       order: { orderIndex: 'ASC' },
       relations: ['course'],
+      withDeleted: true,
     });
 
     const completedLessonIds = (await this.dataSource.query(
@@ -295,8 +389,27 @@ export class LessonsService {
   }
 
   async remove(id: string) {
-    const lesson = await this.findOne(id);
-    return await this.lessonRepository.remove(lesson);
+    const lesson = await this.lessonRepository.findOne({
+      where: { id },
+      relations: ['course'],
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+
+    await this.dataSource.transaction(async manager => {
+      const lessonContentRepo = manager.getRepository(LessonContent);
+      const lessonRepo = manager.getRepository(Lesson);
+
+      if (lesson.course.status === CourseStatus.DRAFT) {
+      await lessonContentRepo.delete({ lesson: { id } });
+      await lessonRepo.delete({ id });
+    } else {
+      // Soft delete for published courses
+      await lessonContentRepo.softDelete({ lesson: { id } });
+      await lessonRepo.softDelete({ id });
+    }
+    });
+
+    return { message: 'Lesson removed successfully' };
   }
 
   async getLessonAttempts(userId: string, lessonId: string) {

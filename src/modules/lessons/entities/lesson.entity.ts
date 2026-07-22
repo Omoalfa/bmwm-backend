@@ -3,6 +3,12 @@ import { LessonContent } from '@/modules/lesson-contents/entities/lesson-content
 import { Question } from '@/modules/questions/entities/question.entity';
 import { Course } from '@/modules/courses/entities/course.entity';
 import { User } from '@/modules/users/entities/user.entity';
+import { DeleteDateColumn } from 'typeorm';
+
+export enum LessonStatus {
+  DRAFT = 'DRAFT',
+  PUBLISHED = 'PUBLISHED',
+}
 
 @Entity('lessons')
 export class Lesson {
@@ -24,10 +30,16 @@ export class Lesson {
   @Column({ type: 'jsonb', default: [] })
   availableContentTypes: string[];
 
+  @Column({ type: 'enum', enum: LessonStatus, default: LessonStatus.DRAFT })
+  status: LessonStatus;
+
+  @DeleteDateColumn({ nullable: true })
+  deletedAt: Date;
+
   @CreateDateColumn()
   createdAt: Date;
 
-  @OneToMany(() => LessonContent, content => content.lesson)
+  @OneToMany(() => LessonContent, content => content.lesson, { onDelete: 'CASCADE' })
   contents: LessonContent[];
 
   @OneToMany(() => Question, question => question.lesson)
