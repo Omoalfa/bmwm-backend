@@ -65,4 +65,27 @@ export class PaymentsController {
 
     return { status: 'success' };
   }
+
+  @Get('verify')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Verify Paystack transaction status and enroll student if successful' })
+  async verifyPayment(@Request() req, @Query('reference') reference: string) {
+    if (!reference) {
+      throw new BadRequestException('Transaction reference is required');
+    }
+
+    const transactionData = await this.paystackService.verifyTransaction(reference);
+    if (!transactionData || transactionData.status !== 'success') {
+      return { success: false, message: 'Payment verification pending or failed' };
+    }
+
+    const { userId, courseId } = transactionData.metadata || {};
+    if (userId && courseId && userId === req.user.id) {
+      await this.enrollmentService.enrollStudent(userId, courseId);
+      return { success: true, message: 'Payment verified and enrolled successfully', courseId };
+    }
+
+    return { success: false, message: 'Invalid payment metadata' };
+  }
 }

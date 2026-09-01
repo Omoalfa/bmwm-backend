@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { Course, CourseStatus, ECourseLevel } from './entities/course.entity';
 import { CourseInstructor } from './entities/course-instructor.entity';
 import { CreateCourseDto } from './dto/create-course.dto';
@@ -8,7 +8,7 @@ import { UpdateCourseDto } from './dto/update-course.dto';
 import { User } from '../users/entities/user.entity';
 import { PublishingAccess } from '../users/entities/instructor-profile.entity';
 import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
-import { GcsUploadService } from '../lesson-contents/services/gcs-upload.service';
+import { UploadService } from '../lesson-contents/services/upload.service';
 import { YoutubeUploadService } from '../lesson-contents/services/youtube-upload.service';
 import { LessonsService } from '../lessons/lessons.service';
 import { CourseFilters } from './courses.controller';
@@ -21,7 +21,8 @@ export class CoursesService {
     private courseRepository: Repository<Course>,
     @InjectRepository(CourseInstructor)
     private courseInstructorRepository: Repository<CourseInstructor>,
-    private gcsUploadService: GcsUploadService,
+        private dataSource: DataSource,
+    private uploadService: UploadService,
     private youtubeUploadService: YoutubeUploadService,
     private lessonsService: LessonsService,
   ) { }
@@ -45,6 +46,12 @@ export class CoursesService {
       // Calculate next order index
       const maxOrderIndex = course.lessons.reduce((max, l) => Math.max(max, l.orderIndex), 0);
       startOrderIndex = maxOrderIndex + 1;
+
+      // Update description if it was empty
+      if (!course.description && metadata.description) {
+        course.description = metadata.description;
+        await this.courseRepository.save(course);
+      }
     } else {
       // Create Course
       course = this.courseRepository.create({
@@ -79,7 +86,8 @@ export class CoursesService {
         course.id,
         item.title,
         item.videoUrl,
-        startOrderIndex + i
+        startOrderIndex + i,
+        item.description
       );
     }
 
@@ -89,7 +97,7 @@ export class CoursesService {
   async create(createCourseDto: CreateCourseDto, user: User, coverPhoto?: Express.Multer.File) {
     let coverPhotoUrl: string | undefined;
     if (coverPhoto) {
-      coverPhotoUrl = await this.gcsUploadService.uploadFile(coverPhoto, 'courses/covers');
+      coverPhotoUrl = await this.uploadService.uploadFile(coverPhoto, 'courses/covers');
     }
 
     const course = this.courseRepository.create({
@@ -115,7 +123,7 @@ export class CoursesService {
     }
 
     if (coverPhoto) {
-      course.coverPhotoUrl = await this.gcsUploadService.uploadFile(coverPhoto, 'courses/covers');
+      course.coverPhotoUrl = await this.uploadService.uploadFile(coverPhoto, 'courses/covers');
     }
 
     Object.assign(course, updateCourseDto);
@@ -162,10 +170,43 @@ export class CoursesService {
   async requestPublish(id: string, user: User) {
     const course = await this.courseRepository.findOne({
       where: { id },
-      relations: ['courseInstructors', 'courseInstructors.instructor']
+      relations: {
+        lessons: true,
+      }
     });
     if (!course) {
       throw new NotFoundException('Course not found');
+    }
+
+    const courseQuestions = await this.countCourseQuestions(course.id);
+
+    // 1. Validate Total Course Questions for Final Exam
+    if (courseQuestions < course.finalQuestionCount) {
+      throw new BadRequestException(
+        `Course needs at least ${course.finalQuestionCount} total questions for the final exam. Current: ${courseQuestions}`
+      );
+    }
+
+    // 2. Validate and Auto-publish Lessons
+    const draftLessons = course.lessons.filter(l => l.status === 'DRAFT');
+    const failedLessons: string[] = [];
+
+    const requiredQuestions = course.lessonQuestionCount * 2;
+
+    for (const lesson of draftLessons) {
+      const questionCount = await this.lessonsService.countQuestionsForLesson(lesson.id);
+
+      console.log(`Lesson ${lesson.orderIndex}: `, questionCount, `questions found, ${requiredQuestions} required.`);
+
+      if (questionCount < requiredQuestions) {
+        failedLessons.push(`${lesson.title} (${questionCount}/${requiredQuestions} questions)`);
+      }
+    }
+
+    if (failedLessons.length > 0) {
+      throw new BadRequestException(
+        `Some lessons do not have enough questions to go live: ${failedLessons.join(', ')}`
+      );
     }
 
     const instructorProfile = user.instructorProfile;
@@ -179,7 +220,15 @@ export class CoursesService {
       course.submittedForReviewAt = new Date();
     }
 
+    this.lessonsService.bulkPublish(course.id, draftLessons.map(l => l.id));
+
     return await this.courseRepository.save(course);
+  }
+
+  async countCourseQuestions(courseId: string): Promise<number> {
+    const count = await this.dataSource.getRepository('Question').count({ where: { course: { id: courseId }} });
+
+    return count;
   }
 
   async findOne(id: string) {
@@ -279,5 +328,83 @@ export class CoursesService {
     });
     if (!course) throw new NotFoundException('Course not found');
     return course;
+  }
+
+  async getCohortData(courseId: string) {
+    const course = await this.courseRepository.findOne({ where: { id: courseId } });
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+
+    const enrollments = await this.dataSource.getRepository(Enrollment).find({
+      where: { course: { id: courseId } },
+      relations: ['student'],
+      order: { enrolledAt: 'DESC' },
+    });
+
+    const attempts = (await this.dataSource.getRepository('AssessmentAttempt').find({
+      where: { course: { id: courseId } },
+      relations: ['student', 'lesson'],
+      order: { createdAt: 'ASC' },
+    })) as any[];
+
+    const attemptsByStudent = new Map<string, any[]>();
+    for (const att of attempts) {
+      const studentId = att.student?.id;
+      if (!studentId) continue;
+      if (!attemptsByStudent.has(studentId)) {
+        attemptsByStudent.set(studentId, []);
+      }
+      attemptsByStudent.get(studentId)!.push(att);
+    }
+
+    const roster = enrollments.map((e) => {
+      const studentAttempts = attemptsByStudent.get(e.student.id) || [];
+      const quizAttempts = studentAttempts
+        .filter((a) => a.type === 'LESSON')
+        .map((a) => ({
+          id: a.id,
+          lessonId: a.lesson?.id || null,
+          lessonTitle: a.lesson?.title || null,
+          score: a.score,
+          passed: a.passed,
+          attemptNumber: a.attemptNumber,
+          submittedAt: a.submittedAt || a.createdAt,
+        }));
+
+      const finalAttempts = studentAttempts.filter((a) => a.type === 'FINAL');
+      const lastFinalAttempt = finalAttempts.length > 0 ? finalAttempts[finalAttempts.length - 1] : null;
+
+      const examStatus = {
+        attempted: finalAttempts.length > 0,
+        passed: finalAttempts.some((a) => a.passed),
+        score: lastFinalAttempt ? lastFinalAttempt.score : null,
+        attemptCount: finalAttempts.length,
+        lastAttemptAt: lastFinalAttempt ? (lastFinalAttempt.submittedAt || lastFinalAttempt.createdAt) : null,
+      };
+
+      return {
+        student: {
+          id: e.student.id,
+          fullName: e.student.fullName,
+          email: e.student.email,
+          avatar: (e.student as any).avatar || null,
+          phoneNumber: e.student.phoneNumber || null,
+        },
+        enrolledAt: e.enrolledAt,
+        progress: e.progress || 0,
+        status: e.status,
+        isPassed: e.isPassed,
+        completedAt: e.completedAt || null,
+        quizAttempts,
+        examStatus,
+      };
+    });
+
+    return {
+      courseId,
+      totalStudents: roster.length,
+      roster,
+    };
   }
 }

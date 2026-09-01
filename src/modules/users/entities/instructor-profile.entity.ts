@@ -17,6 +17,12 @@ export class InstructorProfile {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ type: 'varchar', nullable: true })
+  title: string;
+
+  @Column({ type: 'text', nullable: true })
+  avatar: string;
+
   @Column({ type: 'text', nullable: true })
   bio: string;
 

@@ -3,9 +3,10 @@ import { Storage } from '@google-cloud/storage';
 import { ConfigService } from '@nestjs/config';
 import * as path from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { IStorageProvider } from '../interfaces/storage-provider.interface';
 
 @Injectable()
-export class GcsUploadService {
+export class GcsStorageProvider implements IStorageProvider {
   private storage: Storage;
   private bucketName: string;
 
@@ -42,5 +43,17 @@ export class GcsUploadService {
 
       blobStream.end(file.buffer);
     });
+  }
+
+  async deleteFile(fileUrl: string): Promise<void> {
+    const bucket = this.storage.bucket(this.bucketName);
+    // Extract filename from URL: https://storage.googleapis.com/bucket/path/to/file
+    const prefix = `https://storage.googleapis.com/${this.bucketName}/`;
+    if (!fileUrl.startsWith(prefix)) {
+      throw new Error('Invalid GCS URL');
+    }
+    const fileName = fileUrl.replace(prefix, '');
+    const file = bucket.file(fileName);
+    await file.delete();
   }
 }

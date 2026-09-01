@@ -5,11 +5,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiProperty } from '@nestjs/swagg
 import { InjectRepository } from '@nestjs/typeorm';
 import { Course } from '../courses/entities/course.entity';
 import { Repository } from 'typeorm';
-
-class EnrollDto {
-  @ApiProperty()
-  courseId: string;
-}
+import { EnrollDto } from './dto/enroll.dto';
 
 @ApiTags('enrollment')
 @Controller('enrollment')

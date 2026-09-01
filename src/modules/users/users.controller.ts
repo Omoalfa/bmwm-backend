@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../auth/jwt/jwt-auth.guard';
 import { User } from './entities/user.entity';
 import { CreateInstructorProfileDto } from './dto/create-instructor-profile.dto';
 import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { FilterStudentDto, FilterInstructorDto } from './dto/user-filter.dto';
 import { VerifyInstructorDto } from './dto/verify-instructor.dto';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -97,6 +98,15 @@ export class UsersController {
     return await this.userService.getUserProfile(user.id);
   }
 
+  @Patch('profile')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Update user profile (full name, phone, bio, preferred language, avatar)' })
+  @ApiResponse({ status: 200, description: 'Profile updated successfully' })
+  async updateProfile(@Request() req, @Body() dto: UpdateProfileDto) {
+    return this.userService.updateUserProfile(req.user.id, dto);
+  }
+
   @Patch(':id/toggle-status')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleName.ADMIN)
@@ -104,6 +114,15 @@ export class UsersController {
   @ApiOperation({ summary: 'Suspend or activate user account' })
   toggleStatus(@Param('id') id: string) {
     return this.userService.toggleUserActiveStatus(id);
+  }
+
+  @Patch(':id/role')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.ADMIN)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Update user role' })
+  updateRole(@Param('id') id: string, @Body('role') role: RoleName) {
+    return this.userService.updateUserRole(id, role);
   }
 
   @Delete(':id')

@@ -7,10 +7,13 @@ export class MailService {
   private transporter;
 
   constructor(private config: ConfigService) {
+    console.log(`
+        MAIL HOST: ${config.get("MAIL_HOST")}
+      `)
     this.transporter = nodemailer.createTransport({
       host: config.get('MAIL_HOST'),
       port: Number(config.get('MAIL_PORT')),
-      secure: false,
+      secure: true,
       auth: {
         user: config.get('MAIL_USER'),
         pass: config.get('MAIL_PASS'),

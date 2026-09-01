@@ -1,32 +1,56 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { google } from 'googleapis';
 import { ConfigService } from '@nestjs/config';
 import { Readable } from 'stream';
 
 @Injectable()
 export class YoutubeUploadService {
+  private readonly logger = new Logger(YoutubeUploadService.name);
   private youtube;
+  private youtubeReadOnly;
 
   constructor(private configService: ConfigService) {
     const clientId = this.configService.get<string>('YOUTUBE_CLIENT_ID');
     const clientSecret = this.configService.get<string>('YOUTUBE_CLIENT_SECRET');
     const refreshToken = this.configService.get<string>('YOUTUBE_REFRESH_TOKEN');
+    const apiKey = this.configService.get<string>('YOUTUBE_API_KEY');
 
-    const oauth2Client = new google.auth.OAuth2(
-      clientId,
-      clientSecret,
-      'http://localhost:3000/oauth2callback' // This might need to be dynamic
-    );
+    // 1. Setup Read-Only instance (Using API Key - no login required)
+    if (apiKey) {
+      this.youtubeReadOnly = google.youtube({
+        version: 'v3',
+        auth: apiKey,
+      });
+    }
 
-    oauth2Client.setCredentials({ refresh_token: refreshToken });
+    // 2. Setup Upload instance (Using OAuth - requires login/refresh token)
+    if (clientId && clientSecret && refreshToken) {
+      const oauth2Client = new google.auth.OAuth2(
+        clientId,
+        clientSecret,
+        'http://localhost:3000/oauth2callback',
+      );
 
-    this.youtube = google.youtube({
-      version: 'v3',
-      auth: oauth2Client,
-    });
+      oauth2Client.setCredentials({ refresh_token: refreshToken });
+
+      this.youtube = google.youtube({
+        version: 'v3',
+        auth: oauth2Client,
+      });
+    }
   }
 
-  async uploadVideo(file: Express.Multer.File, title: string, description: string): Promise<string> {
+  async uploadVideo(
+    file: Express.Multer.File,
+    title: string,
+    description: string,
+  ): Promise<string> {
+    if (!this.youtube) {
+      throw new Error(
+        'YouTube Upload is not configured. Please provide YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, and YOUTUBE_REFRESH_TOKEN.',
+      );
+    }
+
     const stream = new Readable();
     stream.push(file.buffer);
     stream.push(null);
@@ -51,7 +75,13 @@ export class YoutubeUploadService {
   }
 
   async getPlaylistMetadata(playlistId: string) {
-    const response = await this.youtube.playlists.list({
+    if (!this.youtubeReadOnly) {
+      throw new Error(
+        'YouTube API Key is not configured. Please provide YOUTUBE_API_KEY.',
+      );
+    }
+
+    const response = await this.youtubeReadOnly.playlists.list({
       part: ['snippet'],
       id: [playlistId],
     });
@@ -64,11 +94,17 @@ export class YoutubeUploadService {
   }
 
   async getPlaylistItems(playlistId: string) {
+    if (!this.youtubeReadOnly) {
+      throw new Error(
+        'YouTube API Key is not configured. Please provide YOUTUBE_API_KEY.',
+      );
+    }
+
     let allItems: any[] = [];
     let nextPageToken: string | undefined = undefined;
 
     do {
-      const response = await this.youtube.playlistItems.list({
+      const response = await this.youtubeReadOnly.playlistItems.list({
         part: ['snippet', 'contentDetails'],
         playlistId: playlistId,
         maxResults: 50,
@@ -81,12 +117,14 @@ export class YoutubeUploadService {
       nextPageToken = response.data.nextPageToken || undefined;
     } while (nextPageToken);
 
-    return allItems.map(item => ({
+    return allItems.map((item) => ({
       title: item.snippet.title,
       description: item.snippet.description,
       videoId: item.contentDetails.videoId,
       videoUrl: `https://www.youtube.com/watch?v=${item.contentDetails.videoId}`,
-      thumbnail: item.snippet.thumbnails?.high?.url || item.snippet.thumbnails?.default?.url,
+      thumbnail:
+        item.snippet.thumbnails?.high?.url ||
+        item.snippet.thumbnails?.default?.url,
     }));
   }
 
@@ -96,7 +134,6 @@ export class YoutubeUploadService {
     if (match && match[1]) {
       return match[1];
     }
-    // Handle cases where the ID is directly provided or in other formats if needed
     if (url.startsWith('PL') && !url.includes(' ')) {
       return url;
     }

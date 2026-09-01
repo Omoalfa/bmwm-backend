@@ -105,6 +105,7 @@ export class CoursesController {
     }, { level, search });
   }
 
+
   @Patch(':id')
   @Roles(RoleName.INSTRUCTOR)
   @UseGuards(CourseOwnershipGuard)
@@ -165,6 +166,14 @@ export class CoursesController {
   @ApiOperation({ summary: 'Get all assessment attempts for this course' })
   async getAttempts(@Param('id') id: string) {
     return this.coursesService.getCourseAttempts(id);
+  }
+
+  @Get('instructor/:courseId/cohort')
+  @Roles(RoleName.INSTRUCTOR)
+  @UseGuards(CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Get live cohort student rosters, completion %, quiz attempt scores, and exam status for instructor' })
+  async getCohort(@Param('courseId') courseId: string) {
+    return this.coursesService.getCohortData(courseId);
   }
 
   // Admin Endpoints

@@ -1,8 +1,8 @@
 import { Entity, PrimaryGeneratedColumn, ManyToOne, CreateDateColumn, Unique } from 'typeorm';
 import { Enrollment } from './enrollment.entity';
-import { Lesson } from '@/modules/lessons/entities/lesson.entity';
+import { Lesson } from '../../lessons/entities/lesson.entity';
 
-@Entity('lesson_completions_new')
+@Entity('lesson_completions')
 @Unique(['enrollment', 'lesson'])
 export class LessonCompletion {
   @PrimaryGeneratedColumn('uuid')

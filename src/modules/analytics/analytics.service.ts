@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Course, CourseStatus } from '../courses/entities/course.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
+import { LessonCompletion } from '../enrollment/entities/lesson-completion.entity';
 import { AssessmentAttempt } from '../assessments/entities/assessment-attempt.entity';
 import { CourseInstructor } from '../courses/entities/course-instructor.entity';
 import { Lesson } from '../lessons/entities/lesson.entity';
@@ -84,13 +85,11 @@ export class AnalyticsService {
     // 3. Completed Lessons Count
     let lessonsCompleted = 0;
     try {
-      const completedLessons = await this.dataSource.query(
-        `SELECT COUNT(*) FROM lesson_completions WHERE "usersId" = $1`,
-        [studentId]
-      );
-      lessonsCompleted = parseInt(completedLessons[0].count) || 0;
+      lessonsCompleted = await this.dataSource.getRepository(LessonCompletion).count({
+        where: { enrollment: { student: { id: studentId } } },
+      });
     } catch (e) {
-      // If table doesn't exist yet, it's 0
+      lessonsCompleted = 0;
     }
 
     return {

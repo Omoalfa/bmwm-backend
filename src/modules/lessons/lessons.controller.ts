@@ -58,6 +58,22 @@ export class LessonsController {
     });
   }
 
+  @Get("/drafts")
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Get all lessons for a course' })
+  async findLessonsByCourse(
+    @Param('courseId') courseId: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: number,
+    @Query('order') order?: 'ASC' | 'DESC',
+  ) {
+    return this.lessonsService.findByCourse(courseId, { 
+      cursor, 
+      limit: limit ? Number(limit) : 10, 
+      order 
+    }, true);
+  }
+
   @Patch(':id')
   @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
   @UseInterceptors(FileFieldsInterceptor([
@@ -89,7 +105,7 @@ export class LessonsController {
     return this.lessonsService.reorder(id, newOrder);
   }
 
-  @Get('course/:courseId/with-status')
+  @Get('/with-status')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get lessons for a course with completion and locked status' })

@@ -85,26 +85,49 @@ export class QuestionsService {
 
   async findByLesson(lessonId: string) {
     return await this.questionRepository.find({
-      where: { lesson: { id: lessonId } },
+      where: { lesson: { id: lessonId } }
     });
   }
 
-  async findByCourse(courseId: string, options: PaginationOptions, filters?: { lessonId?: string, type?: string }) {
+  async findByCourse(
+    courseId: string,
+    options: { page?: number; limit?: number; cursor?: string; order?: 'ASC' | 'DESC' },
+    filters?: { lessonId?: string; type?: string }
+  ) {
+    const page = options.page ? Math.max(1, Number(options.page)) : 1;
+    const limit = options.limit ? Math.max(1, Number(options.limit)) : 10;
+    const skip = (page - 1) * limit;
+
     const queryBuilder = this.questionRepository.createQueryBuilder('question')
+      .leftJoinAndSelect('question.lesson', 'lesson')
       .where('question.courseId = :courseId', { courseId });
 
     if (filters?.lessonId) {
       if (filters.lessonId === 'none') {
-        queryBuilder.andWhere('question.lessonId IS NULL');
+        queryBuilder.andWhere('lesson IS NULL');
       } else {
-        queryBuilder.andWhere('question.lessonId = :lessonId', { lessonId: filters.lessonId });
+        queryBuilder.andWhere('lesson.id = :lessonId', { lessonId: filters.lessonId });
       }
     }
     if (filters?.type) {
       queryBuilder.andWhere('question.type = :type', { type: filters.type });
     }
 
-    return await paginate(queryBuilder, options);
+    const [data, total] = await queryBuilder
+      .orderBy('question.createdAt', options.order || 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      data,
+      total,
+      page,
+      limit,
+      totalPages,
+    };
   }
 
   async findFinalExamQuestions(courseId: string) {
@@ -141,5 +164,40 @@ export class QuestionsService {
       throw new BadRequestException('Question not found');
     }
     return { success: true };
+  }
+
+  async generateTemplate() {
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet('Questions Template');
+
+    worksheet.columns = [
+      { header: 'Text', key: 'text', width: 40 },
+      { header: 'Type (MCQ/TRUE_FALSE/SHORT_ANSWER)', key: 'type', width: 30 },
+      { header: 'Options (Comma separated for MCQ)', key: 'options', width: 40 },
+      { header: 'CorrectAnswers (Comma separated)', key: 'correctAnswers', width: 30 },
+      { header: 'AllowMultiple (true/false)', key: 'allowMultiple', width: 20 },
+      { header: 'Language (EN/FR/AR)', key: 'language', width: 20 },
+    ];
+
+    // Add sample row
+    worksheet.addRow({
+      text: 'What is the capital of France?',
+      type: 'MCQ',
+      options: 'Paris, London, Berlin, Madrid',
+      correctAnswers: 'Paris',
+      allowMultiple: false,
+      language: 'EN',
+    });
+
+    worksheet.addRow({
+      text: 'The earth is flat.',
+      type: 'TRUE_FALSE',
+      options: 'True, False',
+      correctAnswers: 'False',
+      allowMultiple: false,
+      language: 'EN',
+    });
+
+    return workbook;
   }
 }
