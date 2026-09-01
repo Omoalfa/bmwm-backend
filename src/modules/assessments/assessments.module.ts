@@ -11,10 +11,12 @@ import { Lesson } from '../lessons/entities/lesson.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
 import { LessonCompletion } from '../enrollment/entities/lesson-completion.entity';
 import { EnrollmentModule } from '../enrollment/enrollment.module';
+import { CertificatesModule } from '../certificates/certificates.module';
 
 @Module({
   imports: [
     EnrollmentModule,
+    CertificatesModule,
     TypeOrmModule.forFeature([
       AssessmentAttempt,
       AssessmentQuestion,

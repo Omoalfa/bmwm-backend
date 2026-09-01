@@ -13,6 +13,7 @@ import { User } from '../users/entities/user.entity';
 import { StartAssessmentDto, EAssessmentType } from './dto/start-assessment.dto';
 import { SubmitAssessmentDto } from './dto/submit-assessment.dto';
 import { EnrollmentService } from '../enrollment/enrollment.service';
+import { CertificatesService } from '../certificates/certificates.service';
 
 @Injectable()
 export class AssessmentsService {
@@ -34,6 +35,7 @@ export class AssessmentsService {
     @InjectRepository(LessonCompletion)
     private readonly lessonCompletionRepository: Repository<LessonCompletion>,
     private readonly enrollmentService: EnrollmentService,
+    private readonly certificatesService: CertificatesService,
     private readonly dataSource: DataSource,
   ) { }
 
@@ -212,6 +214,14 @@ export class AssessmentsService {
       enrollment.isPassed = attempt.passed;
       enrollment.status = 'COMPLETED';
       await this.enrollmentRepository.save(enrollment);
+
+      if (attempt.passed) {
+        await this.certificatesService.issueCertificate(
+          user,
+          attempt.course,
+          `${score.toFixed(1)}%`,
+        );
+      }
     }
 
     return {

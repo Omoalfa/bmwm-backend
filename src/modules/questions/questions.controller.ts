@@ -63,15 +63,17 @@ export class QuestionsController {
   @ApiOperation({ summary: 'Get all questions for a course (for final exams)' })
   async findByCourse(
     @Param('courseId', ParseUUIDPipe) courseId: string,
-    @Query('cursor') cursor?: string,
+    @Query('page') page?: number,
     @Query('limit') limit?: number,
+    @Query('cursor') cursor?: string,
     @Query('order') order?: 'ASC' | 'DESC',
     @Query('lessonId') lessonId?: string,
     @Query('type') type?: string,
   ) {
     return await this.questionsService.findByCourse(courseId, {
-      cursor,
+      page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 10,
+      cursor,
       order,
     }, { lessonId, type });
   }

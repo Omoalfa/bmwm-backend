@@ -329,4 +329,82 @@ export class CoursesService {
     if (!course) throw new NotFoundException('Course not found');
     return course;
   }
+
+  async getCohortData(courseId: string) {
+    const course = await this.courseRepository.findOne({ where: { id: courseId } });
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+
+    const enrollments = await this.dataSource.getRepository(Enrollment).find({
+      where: { course: { id: courseId } },
+      relations: ['student'],
+      order: { enrolledAt: 'DESC' },
+    });
+
+    const attempts = (await this.dataSource.getRepository('AssessmentAttempt').find({
+      where: { course: { id: courseId } },
+      relations: ['student', 'lesson'],
+      order: { createdAt: 'ASC' },
+    })) as any[];
+
+    const attemptsByStudent = new Map<string, any[]>();
+    for (const att of attempts) {
+      const studentId = att.student?.id;
+      if (!studentId) continue;
+      if (!attemptsByStudent.has(studentId)) {
+        attemptsByStudent.set(studentId, []);
+      }
+      attemptsByStudent.get(studentId)!.push(att);
+    }
+
+    const roster = enrollments.map((e) => {
+      const studentAttempts = attemptsByStudent.get(e.student.id) || [];
+      const quizAttempts = studentAttempts
+        .filter((a) => a.type === 'LESSON')
+        .map((a) => ({
+          id: a.id,
+          lessonId: a.lesson?.id || null,
+          lessonTitle: a.lesson?.title || null,
+          score: a.score,
+          passed: a.passed,
+          attemptNumber: a.attemptNumber,
+          submittedAt: a.submittedAt || a.createdAt,
+        }));
+
+      const finalAttempts = studentAttempts.filter((a) => a.type === 'FINAL');
+      const lastFinalAttempt = finalAttempts.length > 0 ? finalAttempts[finalAttempts.length - 1] : null;
+
+      const examStatus = {
+        attempted: finalAttempts.length > 0,
+        passed: finalAttempts.some((a) => a.passed),
+        score: lastFinalAttempt ? lastFinalAttempt.score : null,
+        attemptCount: finalAttempts.length,
+        lastAttemptAt: lastFinalAttempt ? (lastFinalAttempt.submittedAt || lastFinalAttempt.createdAt) : null,
+      };
+
+      return {
+        student: {
+          id: e.student.id,
+          fullName: e.student.fullName,
+          email: e.student.email,
+          avatar: (e.student as any).avatar || null,
+          phoneNumber: e.student.phoneNumber || null,
+        },
+        enrolledAt: e.enrolledAt,
+        progress: e.progress || 0,
+        status: e.status,
+        isPassed: e.isPassed,
+        completedAt: e.completedAt || null,
+        quizAttempts,
+        examStatus,
+      };
+    });
+
+    return {
+      courseId,
+      totalStudents: roster.length,
+      roster,
+    };
+  }
 }

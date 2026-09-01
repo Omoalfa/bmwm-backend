@@ -21,10 +21,13 @@ async function bootstrap() {
     transformOptions: { enableImplicitConversion: true },
   }));
 
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+  const allowedOrigins = frontendUrl.split(',').map((url) => url.trim());
+
   app.enableCors({
-    origin: 'http://localhost:3000',
+    origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true, // This allows the 'include' mode from your frontend
+    credentials: true, // This allows cookie/auth header from frontend
   });
 
   const config = new DocumentBuilder()
@@ -44,8 +47,10 @@ async function bootstrap() {
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('docs', app, document);
 
-  const seedService = app.get(SeedService);
-  await seedService.seedAdmin();
+  if (process.env.ENABLE_AUTO_SEED === 'true') {
+    const seedService = app.get(SeedService);
+    await seedService.seedAdmin();
+  }
 
   await app.listen(process.env.PORT ?? 4000);
 }

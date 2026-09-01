@@ -6,6 +6,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Role, RoleName } from './entities/role.entity';
 import { InstructorProfile, InstructorStatus, PublishingAccess } from './entities/instructor-profile.entity';
 import { CreateInstructorProfileDto } from './dto/create-instructor-profile.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { FilterStudentDto, FilterInstructorDto, BaseUserFilterDto } from './dto/user-filter.dto';
 import { VerifyInstructorDto } from './dto/verify-instructor.dto';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -464,6 +465,46 @@ export class UsersService {
     };
   }
 
+  async updateUserProfile(userId: string, dto: any): Promise<any> {
+    const user = await this.usersRepository.findOne({
+      where: { id: userId },
+      relations: ['roles', 'instructorProfile'],
+    });
+
+    if (!user) throw new NotFoundException('User not found');
+
+    if (dto.fullName) user.fullName = dto.fullName;
+    if (dto.phoneNumber !== undefined) user.phoneNumber = dto.phoneNumber;
+    if (dto.gender) user.gender = dto.gender;
+    if (dto.bio !== undefined) {
+      user.bio = dto.bio;
+      if (user.instructorProfile) {
+        user.instructorProfile.bio = dto.bio;
+        await this.instructorProfileRepository.save(user.instructorProfile);
+      }
+    }
+    if (dto.preferredLanguage !== undefined) user.preferredLanguage = dto.preferredLanguage;
+    if (dto.avatar !== undefined) user.avatar = dto.avatar;
+
+    if (dto.currentPassword && dto.newPassword) {
+      const userWithPass = await this.usersRepository.findOne({
+        where: { id: userId },
+        select: ['id', 'password'],
+      });
+      if (userWithPass && userWithPass.password) {
+        const isMatch = await bcrypt.compare(dto.currentPassword, userWithPass.password);
+        if (!isMatch) {
+          throw new BadRequestException('Current password does not match');
+        }
+      }
+      user.password = await bcrypt.hash(dto.newPassword, 10);
+    }
+
+    await this.usersRepository.save(user);
+
+    return await this.getUserProfile(userId);
+  }
+
   async verifyResetPasswordCredentials(token?: string, email?: string, otp?: string): Promise<User> {
     if (token) {
       const user = await this.usersRepository.findOne({
@@ -513,9 +554,60 @@ export class UsersService {
     return await this.usersRepository.save(user);
   }
 
+  async updateUserRole(id: string, roleName: RoleName) {
+    const user = await this.usersRepository.findOne({
+      where: { id },
+      relations: ['roles', 'instructorProfile'],
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    const role = await this.getRoleByName(roleName);
+    user.roles = [role];
+
+    if (roleName === RoleName.INSTRUCTOR && !user.instructorProfile) {
+      user.instructorProfile = this.instructorProfileRepository.create({
+        status: InstructorStatus.APPROVED,
+        publishingAccess: PublishingAccess.REVIEW_REQUIRED,
+      });
+    }
+
+    return await this.usersRepository.save(user);
+  }
+
   async removeUser(id: string) {
     const result = await this.usersRepository.delete(id);
     if (result.affected === 0) throw new NotFoundException('User not found');
     return { success: true };
   }
+
+  // async updateUserProfile(userId: string, dto: UpdateProfileDto): Promise<any> {
+  //   const user = await this.usersRepository.findOne({
+  //     where: { id: userId },
+  //     relations: ['roles', 'instructorProfile'],
+  //   });
+
+  //   if (!user) throw new NotFoundException('User not found');
+
+  //   const nameToUpdate = dto.displayName || dto.fullName;
+  //   if (nameToUpdate) {
+  //     user.fullName = nameToUpdate;
+  //   }
+
+  //   if (!user.instructorProfile) {
+  //     user.instructorProfile = this.instructorProfileRepository.create({
+  //       status: InstructorStatus.APPROVED,
+  //       publishingAccess: PublishingAccess.REVIEW_REQUIRED,
+  //     });
+  //   }
+
+  //   // if (dto.title !== undefined) user.instructorProfile.title = dto.title;
+  //   if (dto.bio !== undefined) user.instructorProfile.bio = dto.bio;
+  //   if (dto.avatar !== undefined) user.instructorProfile.avatar = dto.avatar;
+  //   // if (dto.qualifications !== undefined) user.instructorProfile.qualifications = dto.qualifications;
+
+  //   await this.instructorProfileRepository.save(user.instructorProfile);
+  //   await this.usersRepository.save(user);
+
+  //   return this.getUserProfile(userId);
+  // }
 }

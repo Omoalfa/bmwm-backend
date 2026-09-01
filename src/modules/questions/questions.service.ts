@@ -89,7 +89,15 @@ export class QuestionsService {
     });
   }
 
-  async findByCourse(courseId: string, options: PaginationOptions, filters?: { lessonId?: string, type?: string }) {
+  async findByCourse(
+    courseId: string,
+    options: { page?: number; limit?: number; cursor?: string; order?: 'ASC' | 'DESC' },
+    filters?: { lessonId?: string; type?: string }
+  ) {
+    const page = options.page ? Math.max(1, Number(options.page)) : 1;
+    const limit = options.limit ? Math.max(1, Number(options.limit)) : 10;
+    const skip = (page - 1) * limit;
+
     const queryBuilder = this.questionRepository.createQueryBuilder('question')
       .leftJoinAndSelect('question.lesson', 'lesson')
       .where('question.courseId = :courseId', { courseId });
@@ -105,7 +113,21 @@ export class QuestionsService {
       queryBuilder.andWhere('question.type = :type', { type: filters.type });
     }
 
-    return await paginate(queryBuilder, options);
+    const [data, total] = await queryBuilder
+      .orderBy('question.createdAt', options.order || 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      data,
+      total,
+      page,
+      limit,
+      totalPages,
+    };
   }
 
   async findFinalExamQuestions(courseId: string) {

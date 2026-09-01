@@ -24,6 +24,15 @@ export class User {
   @Column({ nullable: true })
   phoneNumber: string;
 
+  @Column({ type: 'text', nullable: true })
+  bio: string;
+
+  @Column({ nullable: true })
+  preferredLanguage: string;
+
+  @Column({ type: 'text', nullable: true })
+  avatar: string;
+
   @Column({ unique: true })
   email: string;
 

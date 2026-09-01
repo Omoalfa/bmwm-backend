@@ -21,7 +21,8 @@
     "typeorm": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js",
     "migration:generate": "npm run typeorm -- migration:generate -d ./ormconfig.ts ./src/migrations/",
     "migration:run": "npm run typeorm -- migration:run -d ./ormconfig.ts",
-    "migration:revert": "npm run typeorm -- migration:revert -d ./ormconfig.ts"
+    "migration:revert": "npm run typeorm -- migration:revert -d ./ormconfig.ts",
+    "seed:prod": "ts-node -r tsconfig-paths/register ./src/seeds/production.seed.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1045.0",
