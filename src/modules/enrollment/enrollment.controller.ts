@@ -79,7 +79,7 @@ export class EnrollmentController {
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get the latest enrollment for a specific course' })
   async getLatestEnrollment(@Request() req, @Param('courseId') courseId: string) {
-    return await this.enrollmentService.getLastAccessedEnrollment(req.user.id);
+    return await this.enrollmentService.getEnrollmentByCourse(req.user.id, courseId);
   }
 
   @Post('reset/:courseId')

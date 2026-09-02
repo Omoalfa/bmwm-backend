@@ -208,7 +208,7 @@ export class LessonsService {
       `SELECT COUNT(*) as count FROM questions WHERE "lessonId" = $1`,
       [lessonId]
     );
-    
+
     return parseInt(countResult[0].count);
   }
 
@@ -400,13 +400,13 @@ export class LessonsService {
       const lessonRepo = manager.getRepository(Lesson);
 
       if (lesson.course.status === CourseStatus.DRAFT) {
-      await lessonContentRepo.delete({ lesson: { id } });
-      await lessonRepo.delete({ id });
-    } else {
-      // Soft delete for published courses
-      await lessonContentRepo.softDelete({ lesson: { id } });
-      await lessonRepo.softDelete({ id });
-    }
+        await lessonContentRepo.delete({ lesson: { id } });
+        await lessonRepo.delete({ id });
+      } else {
+        // Soft delete for published courses
+        await lessonContentRepo.softDelete({ lesson: { id } });
+        await lessonRepo.softDelete({ id });
+      }
     });
 
     return { message: 'Lesson removed successfully' };
