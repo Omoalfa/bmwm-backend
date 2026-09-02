@@ -140,6 +140,13 @@ export class LessonsController {
     return this.lessonsService.getLessonAttempts(req.user.id, id);
   }
 
+  @Post(':id/publish')
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Publish a draft lesson' })
+  async publish(@Param('id') id: string) {
+    return this.lessonsService.publishLesson(id);
+  }
+
   @Delete(':id')
   @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
   @ApiOperation({ summary: 'Remove a lesson' })

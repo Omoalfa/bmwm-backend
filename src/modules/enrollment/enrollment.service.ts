@@ -60,6 +60,14 @@ export class EnrollmentService {
     });
   }
 
+  async getEnrollmentByCourse(userId: string, courseId: string) {
+    return await this.enrollmentRepository.findOne({
+      where: { student: { id: userId }, course: { id: courseId } },
+      relations: ['course', 'currentLesson'],
+      order: { updatedAt: 'DESC' },
+    });
+  }
+
   async recalculateProgress(userId: string, courseId: string): Promise<number> {
     const enrollment = await this.enrollmentRepository.findOne({
       where: { student: { id: userId }, course: { id: courseId }, status: 'ACTIVE' },

@@ -17,8 +17,17 @@ export class AuthController {
   @Post('register')
   @ApiOperation({ summary: "Register new user" })
   @ApiResponse({ status: 201, description: "User registration completed successfully" })
-  async register(@Body(UniqueEmailPipe) body: RegisterDto) {
-    return this.authService.register(body);
+  async register(@Body(UniqueEmailPipe) body: RegisterDto, @Response({ passthrough: true }) res) {
+    const result = await this.authService.register(body);
+    if (result.accessToken) {
+      res.cookie('access_token', result.accessToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+    }
+    return result;
   }
 
   @Post('login')
