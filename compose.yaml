@@ -1,0 +1,49 @@
+name: bmwm-backend
+
+x-backend: &backend
+  build:
+    context: ./
+  image: bmwm-backend:local
+  env_file: .env
+  environment: &backend-env
+    DB_HOST: postgres
+    DB_PORT: 5432
+    REDIS_HOST: cache
+
+services:
+  postgres:
+    image: docker.io/postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_NAME}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  
+  cache:
+    image: redis:8.8.6-trixie
+  
+  migrate:
+    <<: *backend
+    command: ["node", "./node_modules/typeorm/cli.js", "migration:run", "-d", "dist/ormconfig.js"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  
+  app:
+    <<: *backend
+    ports: 
+      - "3001:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+

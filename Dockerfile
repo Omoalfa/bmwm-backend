@@ -1,22 +1,22 @@
 # Multi-stage production Dockerfile for NestJS Backend
 # Stage 1: Build stage
-FROM node:20-alpine AS builder
+# syntax=docker/dockerfile:1
+ARG NODE_VERSION=20
+
+FROM node:${NODE_VERSION}-alpine AS builder
 
 WORKDIR /app
 
 # Install build dependencies
 COPY package*.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 
 # Copy source code and build dist
 COPY . .
-RUN npm run build
-
-# Prune non-production dependencies
-RUN npm prune --production
+RUN npm run build && npm prune --omit=dev
 
 # Stage 2: Production runner stage
-FROM node:20-alpine AS runner
+FROM node:${NODE_VERSION}-alpine AS runner
 
 WORKDIR /app
 
@@ -29,8 +29,7 @@ USER node
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node --from=builder /app/node_modules ./node_modules
 COPY --chown=node:node --from=builder /app/dist ./dist
-COPY --chown=node:node --from=builder /app/ormconfig.ts ./ormconfig.ts
 
 EXPOSE 3000
 
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/src/main.js"]
