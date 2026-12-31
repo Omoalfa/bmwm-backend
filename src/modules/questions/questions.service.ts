@@ -1,20 +1,40 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Question } from './entities/question.entity';
 import { CreateQuestionDto } from './dto/create-question.dto';
+import { Lesson } from '../lessons/entities/lesson.entity';
+import { CourseInstructor } from '../courses/entities/course-instructor.entity';
+import { RoleName } from '../users/entities/role.entity';
 import * as ExcelJS from 'exceljs';
 import { ELanguage } from '@/common/enums/language.enum';
-import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
+
+export type RequestUser = { id: string; roles: string[] };
 
 @Injectable()
 export class QuestionsService {
   constructor(
     @InjectRepository(Question)
     private readonly questionRepository: Repository<Question>,
+    @InjectRepository(Lesson)
+    private readonly lessonRepository: Repository<Lesson>,
+    @InjectRepository(CourseInstructor)
+    private readonly courseInstructorRepository: Repository<CourseInstructor>,
   ) { }
 
-  async create(createQuestionDto: CreateQuestionDto) {
+  private async assertCanManage(user: RequestUser, courseId: string, lessonId?: string) {
+    const allowed = user.roles.includes(RoleName.ADMIN) || (await this.courseInstructorRepository.exists({
+      where: { course: { id: courseId }, instructor: { id: user.id } },
+    }));
+    if (!allowed) throw new ForbiddenException('You do not have permission to manage this course');
+
+    if (lessonId && !(await this.lessonRepository.exists({ where: { id: lessonId, course: { id: courseId } } }))) {
+      throw new BadRequestException('Lesson does not belong to this course');
+    }
+  }
+
+  async create(user: RequestUser, createQuestionDto: CreateQuestionDto) {
+    await this.assertCanManage(user, createQuestionDto.courseId, createQuestionDto.lessonId);
     const question = this.questionRepository.create({
       ...createQuestionDto,
       course: { id: createQuestionDto.courseId } as any,
@@ -24,10 +44,12 @@ export class QuestionsService {
   }
 
   async bulkUpload(
+    user: RequestUser,
     file: Express.Multer.File,
     courseId: string,
     lessonId?: string,
   ) {
+    await this.assertCanManage(user, courseId, lessonId);
     const workbook = new ExcelJS.Workbook();
 
     try {
@@ -83,17 +105,22 @@ export class QuestionsService {
     return await this.questionRepository.save(createdQuestions);
   }
 
-  async findByLesson(lessonId: string) {
+  async findByLesson(user: RequestUser, lessonId: string) {
+    const lesson = await this.lessonRepository.findOne({ where: { id: lessonId }, relations: ['course'] });
+    if (!lesson) throw new BadRequestException('Lesson not found');
+    await this.assertCanManage(user, lesson.course.id);
     return await this.questionRepository.find({
       where: { lesson: { id: lessonId } }
     });
   }
 
   async findByCourse(
+    user: RequestUser,
     courseId: string,
     options: { page?: number; limit?: number; cursor?: string; order?: 'ASC' | 'DESC' },
     filters?: { lessonId?: string; type?: string }
   ) {
+    await this.assertCanManage(user, courseId);
     const page = options.page ? Math.max(1, Number(options.page)) : 1;
     const limit = options.limit ? Math.max(1, Number(options.limit)) : 10;
     const skip = (page - 1) * limit;
@@ -136,11 +163,13 @@ export class QuestionsService {
     });
   }
 
-  async update(id: string, updateQuestionDto: Partial<CreateQuestionDto>) {
-    const question = await this.questionRepository.findOne({ where: { id } });
+  async update(user: RequestUser, id: string, updateQuestionDto: Partial<CreateQuestionDto>) {
+    const question = await this.questionRepository.findOne({ where: { id }, relations: ['course'] });
     if (!question) {
       throw new BadRequestException('Question not found');
     }
+    await this.assertCanManage(user, question.course.id);
+    await this.assertCanManage(user, updateQuestionDto.courseId ?? question.course.id, updateQuestionDto.lessonId);
 
     if (updateQuestionDto.courseId) {
       question.course = { id: updateQuestionDto.courseId } as any;
@@ -158,11 +187,13 @@ export class QuestionsService {
     return await this.questionRepository.save(question);
   }
 
-  async remove(id: string) {
-    const result = await this.questionRepository.delete(id);
-    if (result.affected === 0) {
+  async remove(user: RequestUser, id: string) {
+    const question = await this.questionRepository.findOne({ where: { id }, relations: ['course'] });
+    if (!question) {
       throw new BadRequestException('Question not found');
     }
+    await this.assertCanManage(user, question.course.id);
+    await this.questionRepository.delete(id);
     return { success: true };
   }
 

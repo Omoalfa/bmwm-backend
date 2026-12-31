@@ -7,7 +7,6 @@ import {
   ManyToOne,
   CreateDateColumn,
   Unique,
-  OneToOne,
   JoinColumn,
   UpdateDateColumn,
   Column,
@@ -28,7 +27,7 @@ export class Enrollment {
   @CreateDateColumn()
   createdAt: Date;
 
-  @OneToOne(() => Lesson, { nullable: true })
+  @ManyToOne(() => Lesson, { nullable: true })
   @JoinColumn()
   currentLesson: Lesson | null;
 

@@ -37,8 +37,12 @@ export class SeedService implements OnModuleInit {
   }
 
   async seedAdmin() {
-    const adminEmail = this.configService.get<string>('ADMIN_EMAIL') || 'admin@bmwm.com';
-    const adminPassword = this.configService.get<string>('ADMIN_PASSWORD') || 'password';
+    const adminEmail = this.configService.get<string>('ADMIN_EMAIL');
+    const adminPassword = this.configService.get<string>('ADMIN_PASSWORD');
+    if (!adminEmail || !adminPassword) {
+      this.logger.warn('ADMIN_EMAIL and ADMIN_PASSWORD are not set. Skipping admin seeding.');
+      return;
+    }
 
     const existingAdmin = await this.usersService.findByEmail(adminEmail, {
       id: true,

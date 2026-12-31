@@ -1,12 +1,12 @@
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, In } from 'typeorm';
+import { LessThan, Repository } from 'typeorm';
 import { AssessmentAttempt } from './entities/assessment-attempt.entity';
 import { AssessmentQuestion } from './entities/assessment-question.entity';
 import { AssessmentAnswer } from './entities/assessment-answer.entity';
 import { Question } from '../questions/entities/question.entity';
 import { Course } from '../courses/entities/course.entity';
-import { Lesson } from '../lessons/entities/lesson.entity';
+import { Lesson, LessonStatus } from '../lessons/entities/lesson.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
 import { LessonCompletion } from '../enrollment/entities/lesson-completion.entity';
 import { User } from '../users/entities/user.entity';
@@ -36,7 +36,6 @@ export class AssessmentsService {
     private readonly lessonCompletionRepository: Repository<LessonCompletion>,
     private readonly enrollmentService: EnrollmentService,
     private readonly certificatesService: CertificatesService,
-    private readonly dataSource: DataSource,
   ) { }
 
   async startAttempt(user: User, dto: StartAssessmentDto) {
@@ -58,19 +57,19 @@ export class AssessmentsService {
       if (!lessonId) throw new BadRequestException('Lesson ID is required for lesson quiz.');
 
       const lesson = await this.lessonRepository.findOne({
-        where: { id: lessonId },
-        order: { orderIndex: 'ASC' }
+        where: { id: lessonId, course: { id: courseId }, status: LessonStatus.PUBLISHED },
       });
       if (!lesson) throw new NotFoundException('Lesson not found');
 
-      // Check if previous lesson quiz is passed
+      // The previous lesson's quiz must have been attempted in this enrollment
       const previousLesson = await this.lessonRepository.findOne({
-        where: { course: { id: courseId }, orderIndex: lesson.orderIndex - 1 },
+        where: { course: { id: courseId }, orderIndex: LessThan(lesson.orderIndex), status: LessonStatus.PUBLISHED },
+        order: { orderIndex: 'DESC' },
       });
 
       if (previousLesson) {
         const attemptedPrevious = await this.attemptRepository.findOne({
-          where: { student: { id: user.id }, lesson: { id: previousLesson.id } },
+          where: { enrollment: { id: enrollment.id }, lesson: { id: previousLesson.id } },
         });
         if (!attemptedPrevious) {
           throw new ForbiddenException('You must attempt the previous lesson quiz first.');
@@ -83,11 +82,13 @@ export class AssessmentsService {
       }
 
       // Check if all lessons are completed in THIS enrollment attempt
-      const totalLessons = await this.lessonRepository.count({ where: { course: { id: courseId } } });
-      const completedLessons = await this.lessonCompletionRepository.count({
-        where: { enrollment: { id: enrollment.id } },
+      const totalLessons = await this.lessonRepository.count({
+        where: { course: { id: courseId }, status: LessonStatus.PUBLISHED },
       });
- 
+      const completedLessons = await this.lessonCompletionRepository.count({
+        where: { enrollment: { id: enrollment.id }, lesson: { status: LessonStatus.PUBLISHED } },
+      });
+
       if (completedLessons < totalLessons) {
         throw new ForbiddenException('You must complete all lessons in this attempt before taking the final exam.');
       }
@@ -96,12 +97,10 @@ export class AssessmentsService {
     // 3. Check Max Attempts
     const maxAttempts = type === EAssessmentType.LESSON ? course.lessonMaxAttempts : course.finalMaxAttempts;
     const currentAttempts = await this.attemptRepository.count({
-      where: {
-        student: { id: user.id },
-        course: { id: courseId },
-        lesson: lessonId ? { id: lessonId } : undefined,
-        type
-      },
+      where: type === EAssessmentType.LESSON
+        // Lesson attempts start afresh when a course is reset; final exam attempts do not
+        ? { enrollment: { id: enrollment.id }, lesson: { id: lessonId }, type }
+        : { student: { id: user.id }, course: { id: courseId }, type },
     });
 
     if (currentAttempts >= maxAttempts) {
@@ -192,7 +191,7 @@ export class AssessmentsService {
 
     await this.assessmentAnswerRepository.save(answersToSave);
 
-    const score = (correctCount / assessmentQuestions.length) * 100;
+    const score = Math.round((correctCount / assessmentQuestions.length) * 1000) / 10;
     attempt.score = score;
     attempt.submittedAt = new Date();
     attempt.passed = score >= attempt.course.passMark;
@@ -244,12 +243,6 @@ export class AssessmentsService {
       });
       await this.lessonCompletionRepository.save(completion);
     }
-
-    // Also update the legacy join table for now to avoid breaking other parts of the system
-    await this.dataSource.query(
-      `INSERT INTO lesson_completions ("usersId", "lessonsId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-      [enrollment.student.id || (enrollment as any).studentId, lessonId]
-    );
   }
 
   private isAnswerCorrect(correct: string[], submitted: string[]): boolean {

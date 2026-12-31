@@ -1,10 +1,12 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Enrollment } from './entities/enrollment.entity';
 import { LessonCompletion } from './entities/lesson-completion.entity';
 import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
-import { Lesson } from '../lessons/entities/lesson.entity';
+import { Lesson, LessonStatus } from '../lessons/entities/lesson.entity';
+import { CourseInstructor } from '../courses/entities/course-instructor.entity';
+import { RoleName } from '../users/entities/role.entity';
 import { AssessmentAttempt } from '../assessments/entities/assessment-attempt.entity';
 
 @Injectable()
@@ -60,6 +62,14 @@ export class EnrollmentService {
     });
   }
 
+  async getEnrollmentByCourse(userId: string, courseId: string) {
+    return await this.enrollmentRepository.findOne({
+      where: { student: { id: userId }, course: { id: courseId } },
+      relations: ['course', 'currentLesson', 'student'],
+      order: { attemptNumber: 'DESC' },
+    });
+  }
+
   async recalculateProgress(userId: string, courseId: string): Promise<number> {
     const enrollment = await this.enrollmentRepository.findOne({
       where: { student: { id: userId }, course: { id: courseId }, status: 'ACTIVE' },
@@ -68,13 +78,13 @@ export class EnrollmentService {
     if (!enrollment) return 0;
 
     const totalLessons = await this.lessonRepository.count({
-      where: { course: { id: courseId } },
+      where: { course: { id: courseId }, status: LessonStatus.PUBLISHED },
     });
 
     if (totalLessons === 0) return 0;
 
     const completedCount = await this.lessonCompletionRepository.count({
-      where: { enrollment: { id: enrollment.id } },
+      where: { enrollment: { id: enrollment.id }, lesson: { status: LessonStatus.PUBLISHED } },
     });
 
     const progress = Math.round((completedCount / totalLessons) * 100);
@@ -127,13 +137,20 @@ export class EnrollmentService {
     return await this.enrollmentRepository.save(newEnrollment);
   }
 
-  async getReportData(enrollmentId: string) {
+  async getReportData(enrollmentId: string, user: { id: string; roles: string[] }) {
     const enrollment = await this.enrollmentRepository.findOne({
       where: { id: enrollmentId },
       relations: ['student', 'course'],
     });
 
     if (!enrollment) throw new NotFoundException('Enrollment not found');
+
+    if (enrollment.student.id !== user.id && !user.roles.includes(RoleName.ADMIN)) {
+      const teachesCourse = await this.enrollmentRepository.manager.exists(CourseInstructor, {
+        where: { course: { id: enrollment.course.id }, instructor: { id: user.id } },
+      });
+      if (!teachesCourse) throw new ForbiddenException('You cannot view this report');
+    }
 
     const lessons = await this.lessonRepository.find({
       where: { course: { id: enrollment.course.id } },

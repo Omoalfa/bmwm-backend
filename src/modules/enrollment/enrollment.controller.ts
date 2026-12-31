@@ -3,7 +3,7 @@ import { EnrollmentService } from './enrollment.service';
 import { JwtAuthGuard } from '../auth/jwt/jwt-auth.guard';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiProperty } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Course } from '../courses/entities/course.entity';
+import { Course, CourseStatus } from '../courses/entities/course.entity';
 import { Repository } from 'typeorm';
 import { EnrollDto } from './dto/enroll.dto';
 
@@ -29,7 +29,7 @@ export class EnrollmentController {
 
     // 2. Fetch course details
     const course = await this.courseRepository.findOne({ where: { id: body.courseId } });
-    if (!course) {
+    if (!course || course.status !== CourseStatus.PUBLISHED) {
       throw new NotFoundException('Course not found');
     }
 
@@ -79,7 +79,7 @@ export class EnrollmentController {
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get the latest enrollment for a specific course' })
   async getLatestEnrollment(@Request() req, @Param('courseId') courseId: string) {
-    return await this.enrollmentService.getLastAccessedEnrollment(req.user.id);
+    return await this.enrollmentService.getEnrollmentByCourse(req.user.id, courseId);
   }
 
   @Post('reset/:courseId')
@@ -94,7 +94,7 @@ export class EnrollmentController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get report data for an enrollment' })
-  async getReportData(@Param('id') id: string) {
-    return await this.enrollmentService.getReportData(id);
+  async getReportData(@Request() req, @Param('id') id: string) {
+    return await this.enrollmentService.getReportData(id, req.user);
   }
 }

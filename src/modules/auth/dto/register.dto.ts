@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength, IsOptional, IsDateString, IsEnum } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString, MinLength, IsOptional, IsDateString, IsEnum, IsIn } from 'class-validator';
 import { Gender } from '../../users/entities/user.entity';
 import { RoleName } from '../../users/entities/role.entity';
 
@@ -25,6 +25,6 @@ export class RegisterDto {
   phoneNumber?: string;
 
   @IsOptional()
-  @IsEnum(RoleName)
+  @IsIn([RoleName.STUDENT, RoleName.INSTRUCTOR]) // admins are only created by other admins
   roleName?: RoleName;
 }

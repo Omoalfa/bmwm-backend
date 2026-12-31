@@ -1,8 +1,11 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { IsString, IsEnum, IsInt, IsOptional, IsArray, Min, Max, IsNumber, IsBoolean } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ELanguage } from '@/common/enums/language.enum';
 import { ECourseLevel } from '../entities/course.entity';
+
+// Multipart forms send "false", which implicit conversion would turn into true
+const toBoolean = ({ obj, key }) => (typeof obj[key] === 'string' ? obj[key] === 'true' : obj[key]);
 
 export class CreateCourseDto {
   @ApiProperty({ description: 'The title of the course' })
@@ -15,6 +18,7 @@ export class CreateCourseDto {
   description?: string;
 
   @ApiProperty({ description: 'Languages for the course', enum: ELanguage, isArray: true })
+  @Transform(({ obj, key }) => (typeof obj[key] === 'string' ? [obj[key]] : obj[key])) // a form with one language sends a string
   @IsArray()
   @IsEnum(ELanguage, { each: true })
   languages: ELanguage[];
@@ -76,11 +80,13 @@ export class CreateCourseDto {
 
   @ApiPropertyOptional({ description: 'Whether the course is ongoing' })
   @IsOptional()
+  @Transform(toBoolean)
   @IsBoolean()
   isOngoing?: boolean;
 
   @ApiPropertyOptional({ description: 'Whether the course is published' })
   @IsOptional()
+  @Transform(toBoolean)
   @IsBoolean()
   isPublished?: boolean;
 }

@@ -1,8 +1,7 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, OneToMany, ManyToMany, JoinTable } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, OneToMany } from 'typeorm';
 import { LessonContent } from '@/modules/lesson-contents/entities/lesson-content.entity';
 import { Question } from '@/modules/questions/entities/question.entity';
 import { Course } from '@/modules/courses/entities/course.entity';
-import { User } from '@/modules/users/entities/user.entity';
 import { DeleteDateColumn } from 'typeorm';
 
 export enum LessonStatus {
@@ -44,8 +43,4 @@ export class Lesson {
 
   @OneToMany(() => Question, question => question.lesson)
   questions: Question[];
-
-  @ManyToMany(() => User)
-  @JoinTable({ name: 'lesson_completions' })
-  completedBy: User[];
 }

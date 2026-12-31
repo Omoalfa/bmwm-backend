@@ -45,20 +45,24 @@ export class User {
   @Column({ default: true })
   isActive: boolean;
 
-  @Column({ nullable: true, type: "text", select: true })
+  @Column({ nullable: true, type: "text", select: false })
   emailVerificationToken: string | null;
 
-  @Column({ type: 'timestamp', nullable: true, select: true })
+  @Column({ type: 'timestamp', nullable: true, select: false })
   emailVerificationTokenExpiresAt: Date | null;
 
-  @Column({ nullable: true, type: "text", select: true })
+  @Column({ nullable: true, type: "text", select: false })
   resetPasswordToken: string | null;
 
-  @Column({ nullable: true, type: "varchar", length: 6, select: true })
+  @Column({ nullable: true, type: "varchar", length: 6, select: false })
   resetPasswordOtp: string | null;
 
-  @Column({ type: 'timestamp', nullable: true, select: true })
+  @Column({ type: 'timestamp', nullable: true, select: false })
   resetPasswordExpiresAt: Date | null;
+
+  // Wrong-code guesses against the current OTP; reset whenever a new code is issued
+  @Column({ default: 0, select: false })
+  otpAttempts: number;
 
   @ManyToMany(() => Role)
   @JoinTable({ name: 'user_roles' })

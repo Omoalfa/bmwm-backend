@@ -84,6 +84,7 @@ export class LessonsController {
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Update lesson details or replace content' })
   async update(
+    @Param('courseId') courseId: string,
     @Param('id') id: string,
     @Body() updateLessonDto: UpdateLessonDto,
     @UploadedFiles() files: {
@@ -92,17 +93,18 @@ export class LessonsController {
       documentFile?: Express.Multer.File[]
     },
   ) {
-    return this.lessonsService.update(id, updateLessonDto, files);
+    return this.lessonsService.update(courseId, id, updateLessonDto, files);
   }
 
   @Patch(':id/reorder')
   @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
   @ApiOperation({ summary: 'Rearrange lesson order' })
   async reorder(
+    @Param('courseId') courseId: string,
     @Param('id') id: string,
     @Body('newOrder') newOrder: number,
   ) {
-    return this.lessonsService.reorder(id, newOrder);
+    return this.lessonsService.reorder(courseId, id, newOrder);
   }
 
   @Get('/with-status')
@@ -127,8 +129,8 @@ export class LessonsController {
   @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
   @ApiOperation({ summary: 'Get lesson details (Instructor)' })
   @ApiResponse({ status: 200, type: LessonStatusResponseDto })
-  findOne(@Param('id') id: string) {
-    return this.lessonsService.findOne(id);
+  findOne(@Param('courseId') courseId: string, @Param('id') id: string) {
+    return this.lessonsService.findOne(id, courseId);
   }
 
   @Get(':id/attempts')
@@ -140,10 +142,17 @@ export class LessonsController {
     return this.lessonsService.getLessonAttempts(req.user.id, id);
   }
 
+  @Post(':id/publish')
+  @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
+  @ApiOperation({ summary: 'Publish a draft lesson' })
+  async publish(@Param('courseId') courseId: string, @Param('id') id: string) {
+    return this.lessonsService.publishLesson(courseId, id);
+  }
+
   @Delete(':id')
   @UseGuards(IsInstructorGuard, CourseOwnershipGuard)
   @ApiOperation({ summary: 'Remove a lesson' })
-  async remove(@Param('id') id: string) {
-    return this.lessonsService.remove(id);
+  async remove(@Param('courseId') courseId: string, @Param('id') id: string) {
+    return this.lessonsService.remove(courseId, id);
   }
 }

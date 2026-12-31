@@ -12,15 +12,12 @@ import { VerifyInstructorDto } from './dto/verify-instructor.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { MAIL_QUEUE } from '../mail/mail.queue';
+import { generateOtp } from '@/common/utils';
 import { Queue } from 'bullmq';
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcrypt';
 
-function generateOtp(length: number): string {
-  const min = Math.pow(10, length - 1);
-  const max = Math.pow(10, length) - 1;
-  return crypto.randomInt(min, max + 1).toString();
-}
+const MAX_OTP_ATTEMPTS = 5;
 
 @Injectable()
 export class UsersService {
@@ -109,7 +106,9 @@ export class UsersService {
     const role = await this.getRoleByName(roleName);
     user.roles = [role];
 
-    return this.usersRepository.save(user);
+    const { password, emailVerificationToken, ...saved } = await this.usersRepository.save(user);
+    // Never hand the hash back to controllers; the token is still needed to send the email
+    return { ...saved, emailVerificationToken } as User;
   }
 
   async createAdmin(dto: CreateUserDto): Promise<User> {
@@ -360,61 +359,59 @@ export class UsersService {
     return this.instructorProfileRepository.save(user.instructorProfile);
   }
 
-  async verifyEmail(token?: string, email?: string, otp?: string): Promise<{ message: string }> {
-    if (token) {
-      const payload = this.jwtService.verify(token);
+  /** Counts a guess against the user's current code. Atomic, so parallel guesses cannot exceed the limit. */
+  private async consumeOtpAttempt(email: string) {
+    const result = await this.usersRepository
+      .createQueryBuilder()
+      .update(User)
+      .set({ otpAttempts: () => '"otpAttempts" + 1' })
+      .where('email = :email AND "otpAttempts" < :max', { email, max: MAX_OTP_ATTEMPTS })
+      .execute();
+    if (!result.affected) {
+      throw new BadRequestException('Invalid code or too many attempts. Please request a new code.');
+    }
+  }
 
+  private readVerificationToken(token: string | null): { sub: string; otp: string } {
+    try {
+      return this.jwtService.verify(token ?? '');
+    } catch {
+      throw new BadRequestException('Invalid or expired verification code');
+    }
+  }
+
+  async verifyEmail(token?: string, email?: string, otp?: string): Promise<{ message: string }> {
+    let userId: string;
+
+    if (token) {
+      const payload = this.readVerificationToken(token);
       const user = await this.usersRepository.findOne({
         where: { emailVerificationToken: token, email: payload.sub },
-        select: ["emailVerificationTokenExpiresAt"]
+        select: ['id'],
       });
-
-      if (!user) {
-        throw new BadRequestException('Invalid verification token');
-      }
-
-      if (user.emailVerificationTokenExpiresAt && user.emailVerificationTokenExpiresAt < new Date()) {
-        throw new BadRequestException('Verification token expired');
-      }
-
-      user.isEmailVerified = true;
-      user.emailVerificationToken = null;
-      user.emailVerificationTokenExpiresAt = null;
-
-      await this.usersRepository.save(user);
-
-      return {
-        message: 'Email verified successfully',
-      };
+      if (!user) throw new BadRequestException('Invalid verification token');
+      userId = user.id;
     } else if (email && otp) {
+      await this.consumeOtpAttempt(email);
       const user = await this.usersRepository.findOne({
         where: { email },
-        select: ["emailVerificationToken", "emailVerificationTokenExpiresAt"]
+        select: ['id', 'emailVerificationToken'],
       });
-
-      if (!user) {
-        throw new NotFoundException('User not found');
-      }
-
-      // Here you would typically compare the provided OTP with the stored one.
-      // Assuming you have a method to validate OTP, e.g., user.validateOtp(otp)
-      const jwtPayload = this.jwtService.verify(user.emailVerificationToken!);
-      if (jwtPayload.otp !== otp) {
+      if (!user || this.readVerificationToken(user.emailVerificationToken).otp !== otp) {
         throw new BadRequestException('Invalid OTP');
       }
-
-      await this.usersRepository.update({ email }, {
-        isEmailVerified: true,
-        emailVerificationToken: null,
-        emailVerificationTokenExpiresAt: null,
-      });
-
-      return {
-        message: 'Email verified successfully via OTP',
-      };
+      userId = user.id;
     } else {
       throw new BadRequestException('Either token or both email and otp must be provided');
     }
+
+    await this.usersRepository.update(userId, {
+      isEmailVerified: true,
+      emailVerificationToken: null,
+      emailVerificationTokenExpiresAt: null,
+    });
+
+    return { message: 'Email verified successfully' };
   }
 
   async resendVerificationEmail(email: string): Promise<{ message: string }> {
@@ -428,7 +425,7 @@ export class UsersService {
       throw new BadRequestException('Email already verified');
     }
 
-    const otp = generateOtp(4);
+    const otp = generateOtp();
     const emailVerificationToken = this.jwtService.sign(
       { sub: user.email, otp },
       { expiresIn: '1d' },
@@ -436,6 +433,7 @@ export class UsersService {
 
     user.emailVerificationToken = emailVerificationToken;
     user.emailVerificationTokenExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+    user.otpAttempts = 0;
 
     await this.usersRepository.save(user);
 
@@ -454,10 +452,11 @@ export class UsersService {
   }
 
   async getUserProfile(id: string): Promise<any> {
-    const user = (await this.usersRepository.findOne({
+    const user = await this.usersRepository.findOne({
       where: { id },
       relations: { roles: true, instructorProfile: true }
-    }))!;
+    });
+    if (!user) return null;
 
     return {
       ...user,
@@ -465,7 +464,7 @@ export class UsersService {
     };
   }
 
-  async updateUserProfile(userId: string, dto: any): Promise<any> {
+  async updateUserProfile(userId: string, dto: UpdateProfileDto): Promise<any> {
     const user = await this.usersRepository.findOne({
       where: { id: userId },
       relations: ['roles', 'instructorProfile'],
@@ -476,17 +475,19 @@ export class UsersService {
     if (dto.fullName) user.fullName = dto.fullName;
     if (dto.phoneNumber !== undefined) user.phoneNumber = dto.phoneNumber;
     if (dto.gender) user.gender = dto.gender;
-    if (dto.bio !== undefined) {
-      user.bio = dto.bio;
-      if (user.instructorProfile) {
-        user.instructorProfile.bio = dto.bio;
-        await this.instructorProfileRepository.save(user.instructorProfile);
+    if (dto.bio !== undefined) user.bio = dto.bio;
+    if (user.instructorProfile) {
+      const { title, avatar, bio, qualifications } = dto;
+      for (const [key, value] of Object.entries({ title, avatar, bio, qualifications })) {
+        if (value !== undefined) user.instructorProfile[key] = value;
       }
+      await this.instructorProfileRepository.save(user.instructorProfile);
     }
     if (dto.preferredLanguage !== undefined) user.preferredLanguage = dto.preferredLanguage;
     if (dto.avatar !== undefined) user.avatar = dto.avatar;
 
-    if (dto.currentPassword && dto.newPassword) {
+    if (dto.newPassword) {
+      if (!dto.currentPassword) throw new BadRequestException('Current password is required');
       const userWithPass = await this.usersRepository.findOne({
         where: { id: userId },
         select: ['id', 'password'],
@@ -505,45 +506,38 @@ export class UsersService {
     return await this.getUserProfile(userId);
   }
 
-  async verifyResetPasswordCredentials(token?: string, email?: string, otp?: string): Promise<User> {
+  /** Returns the id of the user allowed to reset their password. */
+  async verifyResetPasswordCredentials(token?: string, email?: string, otp?: string): Promise<string> {
+    let user: User | null;
+
     if (token) {
-      const user = await this.usersRepository.findOne({
+      user = await this.usersRepository.findOne({
         where: { resetPasswordToken: token },
-        select: ["resetPasswordExpiresAt"]
+        select: ['id', 'resetPasswordExpiresAt'],
       });
-
-      if (!user) {
-        throw new BadRequestException('Invalid reset token');
-      }
-
-      if (user.resetPasswordExpiresAt && user.resetPasswordExpiresAt < new Date()) {
-        throw new BadRequestException('Reset token expired');
-      }
-
-      return user;
     } else if (email && otp) {
-      const user = await this.usersRepository.findOne({
-        where: { email },
-        select: ["resetPasswordExpiresAt", "resetPasswordOtp"]
+      await this.consumeOtpAttempt(email);
+      user = await this.usersRepository.findOne({
+        where: { email, resetPasswordOtp: otp },
+        select: ['id', 'resetPasswordExpiresAt'],
       });
-
-      if (!user) {
-        // To be safe, generic message or user not found
-        throw new BadRequestException('Invalid credentials');
-      }
-
-      if (user.resetPasswordOtp !== otp) {
-        throw new BadRequestException('Invalid OTP');
-      }
-
-      if (user.resetPasswordExpiresAt && user.resetPasswordExpiresAt < new Date()) {
-        throw new BadRequestException('Reset OTP expired');
-      }
-
-      return user;
     } else {
       throw new BadRequestException('Either token or email and otp must be provided');
     }
+
+    if (!user?.resetPasswordExpiresAt || user.resetPasswordExpiresAt < new Date()) {
+      throw new BadRequestException('Invalid or expired reset code');
+    }
+    return user.id;
+  }
+
+  async setNewPassword(userId: string, hashedPassword: string) {
+    await this.usersRepository.update(userId, {
+      password: hashedPassword,
+      resetPasswordToken: null,
+      resetPasswordOtp: null,
+      resetPasswordExpiresAt: null,
+    });
   }
 
   async toggleUserActiveStatus(id: string) {

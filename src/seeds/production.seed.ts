@@ -32,9 +32,12 @@ export async function runProductionSeed() {
     }
 
     // 2. Provision Default Super Admin Account Safely
-    const adminEmail = process.env.ADMIN_EMAIL || 'admin@baytulmutun.com';
-    const adminPassword = process.env.ADMIN_PASSWORD || 'Admin123!';
+    const adminEmail = process.env.ADMIN_EMAIL;
+    const adminPassword = process.env.ADMIN_PASSWORD;
     const adminFullName = process.env.ADMIN_FULL_NAME || 'Super Admin';
+    if (!adminEmail || !adminPassword) {
+      throw new Error('ADMIN_EMAIL and ADMIN_PASSWORD must be set');
+    }
 
     let adminUser = await userRepo.findOne({
       where: { email: adminEmail },

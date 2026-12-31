@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Between, Repository } from 'typeorm';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
 import { Certificate } from './entities/certificate.entity';
 import { User } from '../users/entities/user.entity';
@@ -46,7 +46,7 @@ export class CertificatesService {
     const enrollments = await this.enrollmentRepository.find({
       where: {
         student: { id: userId },
-        status: 'COMPLETED',
+        isPassed: true,
       },
       relations: ['course', 'student', 'course.courseInstructors', 'course.courseInstructors.instructor'],
       order: { completedAt: 'DESC' },
@@ -81,16 +81,15 @@ export class CertificatesService {
   async verifyCertificate(certIdOrEnrollmentId: string) {
     const cleanId = certIdOrEnrollmentId.replace(/^CERT-/i, '');
 
-    const enrollments = await this.enrollmentRepository.find({
-      where: { status: 'COMPLETED' },
-      relations: ['course', 'student', 'course.courseInstructors', 'course.courseInstructors.instructor'],
-    });
-
-    const found = enrollments.find(
-      (e) =>
-        e.id.toLowerCase() === cleanId.toLowerCase() ||
-        e.id.split('-')[0].toLowerCase() === cleanId.toLowerCase()
-    );
+    // Codes are the first block of the enrollment id. Only passed enrollments are certificates.
+    const found = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$|^[0-9a-f]{8}$/i.test(cleanId)
+      ? await this.enrollmentRepository.findOne({
+          where: { id: cleanId.length === 8
+              ? Between(`${cleanId}-0000-0000-0000-000000000000`, `${cleanId}-ffff-ffff-ffff-ffffffffffff`)
+              : cleanId, isPassed: true },
+          relations: ['course', 'student', 'course.courseInstructors', 'course.courseInstructors.instructor'],
+        })
+      : null;
 
     if (found) {
       const certCode = `CERT-${found.id.split('-')[0].toUpperCase()}`;

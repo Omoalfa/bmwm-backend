@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { LessonContent } from './entities/lesson-content.entity';
 import { Lesson } from '../lessons/entities/lesson.entity';
 
@@ -11,13 +11,15 @@ export class LessonContentsService {
     private lessonContentRepository: Repository<LessonContent>,
   ) { }
 
-  async createContent(lesson: Lesson, type: 'VIDEO' | 'AUDIO' | 'DOCUMENT', sourceUrl: string) {
-    const content = this.lessonContentRepository.create({
+  async createContent(lesson: Lesson, type: 'VIDEO' | 'AUDIO' | 'DOCUMENT', sourceUrl: string, manager?: EntityManager) {
+    // Pass the caller's manager when inside a transaction, so the uncommitted lesson is visible
+    const repository = manager ? manager.getRepository(LessonContent) : this.lessonContentRepository;
+    const content = repository.create({
       lesson,
       type,
       sourceUrl,
     });
-    return await this.lessonContentRepository.save(content);
+    return await repository.save(content);
   }
 
   async findByLesson(lessonId: string) {

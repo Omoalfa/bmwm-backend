@@ -21,11 +21,13 @@ export class AuthService {
   ) { }
 
   async validateUser(email: string, password: string): Promise<User> {
-    const user = await this.usersService.findByEmail(email, ["password", "id", "email", "isEmailVerified"]);
+    const user = await this.usersService.findByEmail(email, ["password", "id", "email", "isEmailVerified", "isActive"]);
     if (!user) throw new UnauthorizedException('Invalid credentials');
 
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) throw new UnauthorizedException('Invalid credentials');
+
+    if (!user.isActive) throw new UnauthorizedException('This account has been suspended');
 
     return user;
   }
@@ -39,7 +41,7 @@ export class AuthService {
 
   async register(userData: RegisterDto) {
     const hashedPassword = await bcrypt.hash(userData.password, 10);
-    const otp = generateOtp(4);
+    const otp = generateOtp();
     const emailVerificationToken = this.jwtService.sign(
       { sub: userData.email, otp },
       { expiresIn: '1d' },
@@ -90,10 +92,11 @@ export class AuthService {
 
     if (user) {
       const token = crypto.randomBytes(32).toString('hex');
-      const otp = generateOtp(4);
+      const otp = generateOtp();
       user.resetPasswordToken = token;
       user.resetPasswordOtp = otp;
       user.resetPasswordExpiresAt = new Date(Date.now() + 3600000); // 1 hour
+      user.otpAttempts = 0;
 
       await this.usersService.update(user);
 
@@ -112,19 +115,14 @@ export class AuthService {
   }
 
   async resetPassword(resetPasswordDto: ResetPasswordDto) {
-    const user = await this.usersService.verifyResetPasswordCredentials(
+    const userId = await this.usersService.verifyResetPasswordCredentials(
       resetPasswordDto.token,
       resetPasswordDto.email,
       resetPasswordDto.otp
     );
 
     const hashedPassword = await bcrypt.hash(resetPasswordDto.password, 10);
-    user.password = hashedPassword;
-    user.resetPasswordToken = null;
-    user.resetPasswordOtp = null;
-    user.resetPasswordExpiresAt = null;
-
-    await this.usersService.update(user);
+    await this.usersService.setNewPassword(userId, hashedPassword);
 
     return { message: 'Password reset successfully' };
   }

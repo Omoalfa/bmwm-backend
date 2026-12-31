@@ -41,7 +41,7 @@ export class AssessmentAttempt {
   @Column({ nullable: true })
   submittedAt: Date;
 
-  @Column({ nullable: true })
+  @Column({ type: 'float', nullable: true })
   score: number;
 
   @Column({ default: false })
