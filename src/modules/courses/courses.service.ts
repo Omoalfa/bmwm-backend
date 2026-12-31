@@ -7,7 +7,7 @@ import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { User } from '../users/entities/user.entity';
 import { RoleName } from '../users/entities/role.entity';
-import { LessonStatus } from '../lessons/entities/lesson.entity';
+import { Lesson, LessonStatus } from '../lessons/entities/lesson.entity';
 import { PublishingAccess } from '../users/entities/instructor-profile.entity';
 import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
 import { UploadService } from '../lesson-contents/services/upload.service';
@@ -310,6 +310,17 @@ export class CoursesService {
     const course = await this.courseRepository.findOne({ where: { id } });
     if (!course) {
       throw new NotFoundException('Course not found');
+    }
+
+    // Lessons are published when the instructor submits the course, so without any
+    // the course would open empty for students
+    const hasPublishedLessons = await this.dataSource.getRepository(Lesson).exists({
+      where: { course: { id }, status: LessonStatus.PUBLISHED },
+    });
+    if (!hasPublishedLessons) {
+      throw new BadRequestException(
+        'This course has no published lessons yet. Ask the instructor to submit it for review first.',
+      );
     }
 
     course.status = CourseStatus.PUBLISHED;
