@@ -71,7 +71,7 @@ export class CoursesController {
   }
 
   @Post('import-youtube')
-  @Roles(RoleName.INSTRUCTOR)
+  @UseGuards(IsInstructorGuard)
   @ApiOperation({ summary: 'Import a YouTube playlist as a course' })
   async importYoutube(
     @Body() importDto: ImportYoutubePlaylistDto,
@@ -128,10 +128,11 @@ export class CoursesController {
     return this.coursesService.requestPublish(id, user);
   }
 
+  @Public()
   @Get(':id')
-  @ApiOperation({ summary: 'Get course details' })
-  async findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.coursesService.findOne(id);
+  @ApiOperation({ summary: 'Get course details (drafts and lesson contents only for its instructors and admins)' })
+  async findOne(@Param('id', ParseUUIDPipe) id: string, @GetUser() user?: User) {
+    return this.coursesService.findOne(id, user);
   }
 
   @Delete(':id')

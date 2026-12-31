@@ -1,10 +1,13 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, In } from 'typeorm';
+import { Repository, DataSource, In, IsNull } from 'typeorm';
 import { Lesson, LessonStatus } from './entities/lesson.entity';
 import { LessonContent } from '../lesson-contents/entities/lesson-content.entity';
 import { Course, CourseStatus } from '../courses/entities/course.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
+import { LessonCompletion } from '../enrollment/entities/lesson-completion.entity';
+import { AssessmentAttempt } from '../assessments/entities/assessment-attempt.entity';
+import { Question } from '../questions/entities/question.entity';
 import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { LessonContentsService } from '../lesson-contents/lesson-contents.service';
@@ -39,9 +42,9 @@ export class LessonsService {
     return savedLesson;
   }
 
-  async publishLesson(id: string) {
+  async publishLesson(courseId: string, id: string) {
     const lesson = await this.lessonRepository.findOne({
-      where: { id },
+      where: { id, course: { id: courseId } },
       relations: ['course', 'questions'],
     });
 
@@ -100,19 +103,19 @@ export class LessonsService {
           savedLesson.title,
           `Video for lesson: ${savedLesson.title}`
         );
-        await this.lessonContentsService.createContent(savedLesson, 'VIDEO', videoUrl);
+        await this.lessonContentsService.createContent(savedLesson, 'VIDEO', videoUrl, queryRunner.manager);
       } else if (createLessonDto.videoUrl) {
-        await this.lessonContentsService.createContent(savedLesson, 'VIDEO', createLessonDto.videoUrl);
+        await this.lessonContentsService.createContent(savedLesson, 'VIDEO', createLessonDto.videoUrl, queryRunner.manager);
       }
 
       if (files.audioFile?.[0]) {
         const audioUrl = await this.uploadService.uploadFile(files.audioFile[0], `lessons/${savedLesson.id}/audio`);
-        await this.lessonContentsService.createContent(savedLesson, 'AUDIO', audioUrl);
+        await this.lessonContentsService.createContent(savedLesson, 'AUDIO', audioUrl, queryRunner.manager);
       }
 
       if (files.documentFile?.[0]) {
         const docUrl = await this.uploadService.uploadFile(files.documentFile[0], `lessons/${savedLesson.id}/docs`);
-        await this.lessonContentsService.createContent(savedLesson, 'DOCUMENT', docUrl);
+        await this.lessonContentsService.createContent(savedLesson, 'DOCUMENT', docUrl, queryRunner.manager);
       }
 
       await queryRunner.commitTransaction();
@@ -125,12 +128,12 @@ export class LessonsService {
     }
   }
 
-  async update(id: string, updateLessonDto: UpdateLessonDto, files: {
+  async update(courseId: string, id: string, updateLessonDto: UpdateLessonDto, files: {
     videoFile?: Express.Multer.File[],
     audioFile?: Express.Multer.File[],
     documentFile?: Express.Multer.File[]
   }) {
-    const lesson = await this.findOne(id);
+    const lesson = await this.findOne(id, courseId);
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -197,8 +200,8 @@ export class LessonsService {
     await manager.save(content);
   }
 
-  async reorder(id: string, newOrder: number) {
-    const lesson = await this.findOne(id);
+  async reorder(courseId: string, id: string, newOrder: number) {
+    const lesson = await this.findOne(id, courseId);
     lesson.orderIndex = newOrder;
     return await this.lessonRepository.save(lesson);
   }
@@ -208,12 +211,11 @@ export class LessonsService {
       `SELECT COUNT(*) as count FROM questions WHERE "lessonId" = $1`,
       [lessonId]
     );
-    
+
     return parseInt(countResult[0].count);
   }
 
   async findByCourse(courseId: string, options: PaginationOptions, includeDrafts = false) {
-    console.log("::: Course Id: ", courseId, " ::: Options: ", options, " ::: Include Drafts: ", includeDrafts);
     const queryBuilder = this.lessonRepository.createQueryBuilder('lesson')
       .where('lesson.courseId = :courseId', { courseId });
 
@@ -262,11 +264,10 @@ export class LessonsService {
       const lessonContentRepo = manager.getRepository(LessonContent);
 
       if (course.status === CourseStatus.DRAFT) {
+        await manager.getRepository(Question).delete({ lesson: { id: In(lessonIds) } });
         await lessonContentRepo.delete({ lesson: { id: In(lessonIds) } });
         await lessonRepo.delete({ id: In(lessonIds) });
-
       } else {
-        await lessonContentRepo.softDelete({ lesson: { id: In(lessonIds) } });
         await lessonRepo.softDelete({ id: In(lessonIds) });
       }
     });
@@ -280,96 +281,93 @@ export class LessonsService {
     // }
   }
 
-  async updateProgress(userId: string, courseId: string, lessonId: string) {
-    // 1. Check if user is enrolled
-    const enrollment = await this.dataSource.manager.findOne(Enrollment, {
-      where: { student: { id: userId }, course: { id: courseId } },
+  /** The student's live enrollment in a course, ignoring attempts archived by a reset. */
+  private async findCurrentEnrollment(userId: string, courseId: string) {
+    return await this.dataSource.getRepository(Enrollment).findOne({
+      where: { student: { id: userId }, course: { id: courseId }, status: In(['ACTIVE', 'COMPLETED']) },
+      order: { attemptNumber: 'DESC' },
     });
+  }
 
+  async updateProgress(userId: string, courseId: string, lessonId: string) {
+    const enrollment = await this.findCurrentEnrollment(userId, courseId);
     if (!enrollment) {
       throw new ForbiddenException('You are not enrolled in this course.');
     }
 
-    // 2. Update current lesson progress
+    const lesson = await this.findOne(lessonId, courseId);
+    if (lesson.status !== LessonStatus.PUBLISHED) {
+      throw new NotFoundException('Lesson not found');
+    }
+
     await this.dataSource.manager.update(Enrollment,
-      { student: { id: userId }, course: { id: courseId } },
+      { id: enrollment.id },
       { currentLesson: { id: lessonId } }
     );
 
-    // 3. Return full lesson details with student status
-    const lesson = await this.findOne(lessonId);
+    const attempts = await this.dataSource.getRepository(AssessmentAttempt).find({
+      where: { enrollment: { id: enrollment.id }, lesson: { id: lessonId }, type: 'LESSON' },
+    });
+    const completed = await this.dataSource.getRepository(LessonCompletion).exists({
+      where: { enrollment: { id: enrollment.id }, lesson: { id: lessonId } },
+    });
 
-    const attempts = await this.dataSource.query(
-      `SELECT score FROM assessment_attempts 
-       WHERE "studentId" = $1 AND "lessonId" = $2 AND type = 'LESSON'`,
-      [userId, lessonId]
-    );
-
-    const isCompletedResult = await this.dataSource.query(
-      `SELECT COUNT(*) as count FROM lesson_completions 
-       WHERE "usersId" = $1 AND "lessonsId" = $2`,
-      [userId, lessonId]
-    );
-
-    const count = attempts.length;
-    const scores = attempts.map(a => Number(a.score));
-    const highestScore = scores.length > 0 ? Math.max(...scores) : 0;
-    const maxAttempts = (lesson.course as Course).lessonMaxAttempts;
-    const completed = parseInt(isCompletedResult[0].count) > 0;
+    const maxAttempts = lesson.course.lessonMaxAttempts;
 
     return {
       ...lesson,
-      attemptCount: count,
+      attemptCount: attempts.length,
       maxAttempts,
       isCompleted: completed,
-      score: highestScore,
-      canAttempt: !completed && count < maxAttempts,
+      score: Math.max(0, ...attempts.map((a) => a.score ?? 0)),
+      canAttempt: !completed && attempts.length < maxAttempts,
     };
   }
 
   async findByCourseWithStatus(userId: string, courseId: string) {
+    const enrollment = await this.findCurrentEnrollment(userId, courseId);
+
+    const completions = enrollment
+      ? await this.dataSource.getRepository(LessonCompletion).find({
+          where: { enrollment: { id: enrollment.id } },
+          relations: ['lesson'],
+          withDeleted: true,
+        })
+      : [];
+    const completedLessonIds = new Set(completions.map((c) => c.lesson.id));
+
+    const attempts = enrollment
+      ? await this.dataSource.getRepository(AssessmentAttempt).find({
+          where: { enrollment: { id: enrollment.id }, type: 'LESSON' },
+          relations: ['lesson'],
+          withDeleted: true,
+        })
+      : [];
+    const attemptCounts = new Map<string, number>();
+    for (const { lesson } of attempts) {
+      if (lesson) attemptCounts.set(lesson.id, (attemptCounts.get(lesson.id) ?? 0) + 1);
+    }
+
+    // Removed lessons stay visible only to students who already completed them
     const lessons = await this.lessonRepository.find({
       where: [
-        { course: { id: courseId }, status: LessonStatus.PUBLISHED },
-        { course: { id: courseId }, completedBy: { id: userId } }
+        { course: { id: courseId }, status: LessonStatus.PUBLISHED, deletedAt: IsNull() },
+        { course: { id: courseId }, id: In([...completedLessonIds]) },
       ],
       order: { orderIndex: 'ASC' },
       relations: ['course'],
       withDeleted: true,
     });
 
-    const completedLessonIds = (await this.dataSource.query(
-      `SELECT "lessonsId" FROM lesson_completions WHERE "usersId" = $1 AND "lessonsId" IN (SELECT id FROM lessons WHERE "courseId" = $2)`,
-      [userId, courseId]
-    )).map(r => r.lessonsId);
-
-    const attemptCounts = await this.dataSource.query(
-      `SELECT "lessonId", COUNT(*) as count FROM assessment_attempts 
-       WHERE "studentId" = $1 AND "courseId" = $2 AND type = 'LESSON'
-       GROUP BY "lessonId"`,
-      [userId, courseId]
-    );
-
-    const attemptMap = new Map(attemptCounts.map(r => [r.lessonId, parseInt(r.count)]));
-
     return lessons.map((lesson, index) => {
-      const isCompleted = completedLessonIds.includes(lesson.id);
-      const attemptCount = Number(attemptMap.get(lesson.id)) || 0;
+      const isCompleted = completedLessonIds.has(lesson.id);
+      const attemptCount = attemptCounts.get(lesson.id) ?? 0;
       const maxAttempts = lesson.course.lessonMaxAttempts;
-
-      let isLocked = false;
-      if (index > 0) {
-        const previousLesson = lessons[index - 1];
-        const hasAttemptedPrevious = attemptMap.has(previousLesson.id);
-        if (!hasAttemptedPrevious) {
-          isLocked = true;
-        }
-      }
 
       return {
         ...lesson,
         isCompleted,
-        isLocked,
+        isLocked: index > 0 && !attemptCounts.has(lessons[index - 1].id),
         attemptCount,
         maxAttempts,
         canAttempt: !isCompleted && attemptCount < maxAttempts,
@@ -377,9 +375,9 @@ export class LessonsService {
     });
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, courseId: string) {
     const lesson = await this.lessonRepository.findOne({
-      where: { id },
+      where: { id, course: { id: courseId } },
       relations: ['contents', 'course'],
     });
     if (!lesson) {
@@ -388,9 +386,9 @@ export class LessonsService {
     return lesson;
   }
 
-  async remove(id: string) {
+  async remove(courseId: string, id: string) {
     const lesson = await this.lessonRepository.findOne({
-      where: { id },
+      where: { id, course: { id: courseId } },
       relations: ['course'],
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
@@ -400,13 +398,13 @@ export class LessonsService {
       const lessonRepo = manager.getRepository(Lesson);
 
       if (lesson.course.status === CourseStatus.DRAFT) {
-      await lessonContentRepo.delete({ lesson: { id } });
-      await lessonRepo.delete({ id });
-    } else {
-      // Soft delete for published courses
-      await lessonContentRepo.softDelete({ lesson: { id } });
-      await lessonRepo.softDelete({ id });
-    }
+        await manager.getRepository(Question).delete({ lesson: { id } });
+        await lessonContentRepo.delete({ lesson: { id } });
+        await lessonRepo.delete({ id });
+      } else {
+        // Soft delete for published courses; contents stay attached to the hidden lesson
+        await lessonRepo.softDelete({ id });
+      }
     });
 
     return { message: 'Lesson removed successfully' };

@@ -106,9 +106,7 @@ export class AnalyticsService {
       .select('COUNT(DISTINCT enrollment.studentId)', 'count')
       .getRawOne();
 
-    const totalInstructors = await this.instructorRepository.count({
-      where: { isOwner: true }
-    });
+    const totalInstructors = await this.dataSource.getRepository('InstructorProfile').count();
 
     const activeCourses = await this.courseRepository.count({
       where: { isPublished: true }

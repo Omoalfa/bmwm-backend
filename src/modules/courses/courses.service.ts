@@ -6,6 +6,8 @@ import { CourseInstructor } from './entities/course-instructor.entity';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { User } from '../users/entities/user.entity';
+import { RoleName } from '../users/entities/role.entity';
+import { Lesson, LessonStatus } from '../lessons/entities/lesson.entity';
 import { PublishingAccess } from '../users/entities/instructor-profile.entity';
 import { paginate, PaginationOptions } from '../../common/utils/pagination.util';
 import { UploadService } from '../lesson-contents/services/upload.service';
@@ -41,6 +43,9 @@ export class CoursesService {
         relations: ['lessons']
       });
       if (!existingCourse) throw new NotFoundException('Course not found');
+      if (!(await this.teachesCourse(user.id, courseId))) {
+        throw new ForbiddenException('You do not have permission to manage this course');
+      }
       course = existingCourse;
       
       // Calculate next order index
@@ -133,7 +138,8 @@ export class CoursesService {
   async findPublic(options: PaginationOptions, filters: CourseFilters) {
     const queryBuilder = this.courseRepository.createQueryBuilder('course')
       .leftJoinAndSelect('course.courseInstructors', 'ci')
-      .leftJoinAndSelect('ci.instructor', 'instructor')
+      .leftJoin('ci.instructor', 'instructor')
+      .addSelect(['instructor.id', 'instructor.fullName', 'instructor.avatar', 'instructor.bio'])
       .where('course.status = :status', { status: CourseStatus.PUBLISHED });
 
     this.applyFilters(queryBuilder, filters);
@@ -220,7 +226,7 @@ export class CoursesService {
       course.submittedForReviewAt = new Date();
     }
 
-    this.lessonsService.bulkPublish(course.id, draftLessons.map(l => l.id));
+    await this.lessonsService.bulkPublish(course.id, draftLessons.map(l => l.id));
 
     return await this.courseRepository.save(course);
   }
@@ -231,15 +237,52 @@ export class CoursesService {
     return count;
   }
 
-  async findOne(id: string) {
+  private async teachesCourse(userId: string, courseId: string) {
+    return await this.courseInstructorRepository.exists({
+      where: { course: { id: courseId }, instructor: { id: userId } },
+    });
+  }
+
+  async findOne(id: string, user?: User) {
     const course = await this.courseRepository.findOne({
       where: { id },
-      relations: ['courseInstructors', 'courseInstructors.instructor', 'lessons', 'lessons.contents']
+      relations: ['courseInstructors', 'courseInstructors.instructor', 'lessons', 'lessons.contents'],
+      order: { lessons: { orderIndex: 'ASC' } },
     });
     if (!course) {
       throw new NotFoundException('Course not found');
     }
-    return course;
+
+    // req.user carries role names rather than Role entities
+    const isAdmin = (user?.roles as unknown as string[] | undefined)?.includes(RoleName.ADMIN);
+    if (user && (isAdmin || (await this.teachesCourse(user.id, id)))) {
+      return course;
+    }
+
+    if (course.status !== CourseStatus.PUBLISHED) {
+      const isEnrolled = user && (await this.dataSource.getRepository(Enrollment).exists({
+        where: { student: { id: user.id }, course: { id } },
+      }));
+      if (!isEnrolled) throw new NotFoundException('Course not found');
+    }
+
+    // Lesson contents are only served through the enrolled-student lesson endpoint
+    return {
+      ...course,
+      lessons: course.lessons
+        .filter((lesson) => lesson.status === LessonStatus.PUBLISHED)
+        .map(({ contents, ...lesson }) => lesson),
+      courseInstructors: course.courseInstructors.map(({ id, isOwner, instructor }) => ({
+        id,
+        isOwner,
+        instructor: {
+          id: instructor.id,
+          fullName: instructor.fullName,
+          avatar: instructor.avatar,
+          bio: instructor.bio,
+        },
+      })),
+    };
   }
 
   async findAllPendingReview(options: PaginationOptions) {
@@ -267,6 +310,17 @@ export class CoursesService {
     const course = await this.courseRepository.findOne({ where: { id } });
     if (!course) {
       throw new NotFoundException('Course not found');
+    }
+
+    // Lessons are published when the instructor submits the course, so without any
+    // the course would open empty for students
+    const hasPublishedLessons = await this.dataSource.getRepository(Lesson).exists({
+      where: { course: { id }, status: LessonStatus.PUBLISHED },
+    });
+    if (!hasPublishedLessons) {
+      throw new BadRequestException(
+        'This course has no published lessons yet. Ask the instructor to submit it for review first.',
+      );
     }
 
     course.status = CourseStatus.PUBLISHED;
@@ -306,7 +360,7 @@ export class CoursesService {
       .where('enrollment.courseId = :courseId', { courseId });
 
     if (search) {
-      queryBuilder.andWhere('(student.firstName ILIKE :search OR student.lastName ILIKE :search OR student.email ILIKE :search)', { search: `%${search}%` });
+      queryBuilder.andWhere('(student.fullName ILIKE :search OR student.email ILIKE :search)', { search: `%${search}%` });
     }
 
     return await paginate(queryBuilder, options);

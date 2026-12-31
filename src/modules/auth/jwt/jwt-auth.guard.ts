@@ -15,6 +15,12 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       context.getClass(),
     ]);
     if (isPublic) {
+      // Still identify the caller when they are logged in, but never reject
+      try {
+        await super.canActivate(context);
+      } catch {
+        // anonymous
+      }
       return true;
     }
     

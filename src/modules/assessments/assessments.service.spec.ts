@@ -8,7 +8,9 @@ import { Question } from '../questions/entities/question.entity';
 import { Course } from '../courses/entities/course.entity';
 import { Lesson } from '../lessons/entities/lesson.entity';
 import { Enrollment } from '../enrollment/entities/enrollment.entity';
-import { DataSource } from 'typeorm';
+import { LessonCompletion } from '../enrollment/entities/lesson-completion.entity';
+import { EnrollmentService } from '../enrollment/enrollment.service';
+import { CertificatesService } from '../certificates/certificates.service';
 import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { EAssessmentType } from './dto/start-assessment.dto';
 
@@ -78,11 +80,16 @@ describe('AssessmentsService', () => {
           },
         },
         {
-          provide: DataSource,
+          provide: getRepositoryToken(LessonCompletion),
           useValue: {
-            query: jest.fn(),
+            findOne: jest.fn(),
+            create: jest.fn(),
+            save: jest.fn(),
+            count: jest.fn(),
           },
         },
+        { provide: EnrollmentService, useValue: { recalculateProgress: jest.fn() } },
+        { provide: CertificatesService, useValue: { issueCertificate: jest.fn() } },
       ],
     }).compile();
 
